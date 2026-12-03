@@ -1,0 +1,21 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "wrs-portal",
+	"main": "worker.js",
+	// Confirm this against the Worker's Settings > Runtime > Compatibility date in the Cloudflare dashboard
+	"compatibility_date": "2025-06-01",
+	"observability": {
+		"enabled": true
+	},
+	"kv_namespaces": [
+		{
+			"binding": "WRS_CACHE",
+			// Dashboard: Storage & Databases > KV > WRS_CACHE > copy the Namespace ID
+			"id": "REPLACE_WITH_WRS_CACHE_NAMESPACE_ID"
+		}
+	]
+	// Secrets are NOT stored here. Set them with `npx wrangler secret put <NAME>`
+	// or in the dashboard (Settings > Variables and Secrets):
+	//   GOOGLE_PRIVATE_KEY  - base64 body of the service-account private key (PKCS#8, no PEM header/footer)
+	//   SESSION_SECRET      - random string, 16+ characters, used to sign login cookies
+}
