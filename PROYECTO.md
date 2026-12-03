@@ -1,0 +1,150 @@
+# PROYECTO — WRS Portal (Where Realtors Shop · Estate Signs HD)
+
+Resumen del proyecto, estado actual y hoja de ruta. Última actualización: 2026-12-03.
+
+## 1. Qué es y para qué sirve
+
+Portal web para que los realtors clientes de Estate Signs HD vean:
+- sus letreros **activos** (En cola / En sitio),
+- el **historial** de pedidos completados,
+- y envíen **nuevas solicitudes** de servicio (For Sale, Remove, Fix, etc.).
+
+Principio de diseño: **el Google Sheet "Infinity List" sigue siendo la fuente de verdad** de las órdenes. El portal es una vista encima de él; no reemplaza el flujo operativo del equipo (llamadas, formulario web y parser de correo que alimentan el Sheet).
+
+## 2. Dónde vive cada cosa
+
+| Pieza | Ubicación |
+|---|---|
+| Portal en producción | https://wrs-portal.digitalcontempra.workers.dev/ |
+| Worker de Cloudflare | `wrs-portal` (cuenta digitalcontempra) — versión activa `67282912` |
+| Código | GitHub: `digitalcontempra-sys/wrs-portal` (rama `main` = lo desplegado) |
+| Base de datos de órdenes | Google Sheet "Infinity List" (ID `1qfNl8FndjffA1mx7Sx0ZlvDgTkcJh74viTnuhgLZRMw`) |
+| Usuarios y contraseñas | Pestaña `USERS` del mismo Sheet |
+| Caché | Cloudflare KV `WRS_CACHE` (5 min) |
+| Secretos | Cloudflare: `GOOGLE_PRIVATE_KEY`, `SESSION_SECRET` |
+
+**No confundir con** `contempra_portal` / `contempra-dashboard`: es otro proyecto (dashboard interno de órdenes de trabajo de Contempra Signs), con otro Worker, otro KV (`CONTEMPRA_CACHE`) y otra hoja. Solo comparten la service account de Google.
+
+## 3. Archivos de esta carpeta
+
+| Archivo | Qué es |
+|---|---|
+| `worker.js` | Código actual (versión corregida y desplegada, 510 líneas) |
+| `worker_v8_original.js` | Respaldo del código anterior (`3489c869`, sin correcciones de seguridad) |
+| `wrangler.jsonc` | Configuración de Wrangler (falta poner el ID real del KV si se despliega con `wrangler`) |
+| `README.md` | Documentación técnica: hojas, columnas, reglas de estado, rutas, despliegue |
+| `.gitignore` | Evita subir secretos y archivos locales |
+| `PROYECTO.md` | Este documento |
+
+## 4. Historia resumida
+
+1. **Origen:** el portal se armó en conversaciones anteriores con Claude y se pegó a mano en el editor de Cloudflare (todos los despliegues figuran como "Manually deployed"). Nunca hubo repo ni archivos en el computador: el código solo existía dentro de Cloudflare.
+2. **2026-12-03 — Revisión y respaldo:** se sacó el código de Cloudflare, se subió a GitHub (`main` = original) y se creó el README.
+3. **2026-12-03 — Seguridad (PR #1, ya unido y desplegado):** ver sección 6.
+
+## 5. Reglas de negocio (no cambiar sin pensarlo)
+
+- El **estado** no es una columna: se calcula con la columna `driver date` (col. C), donde el equipo escribe algo como `JUN 16-RP`.
+  - Sin dígitos → **In Queue**.
+  - Con fecha + servicio For Sale / For Rent + sin `Remove` posterior para la misma dirección y agente → **On Site**.
+  - Con fecha en cualquier otro caso → **Completed** (Historial).
+- La fecha de completado se arma en el servidor (mes y día de `driver date` + año de la columna `date`). Hacerlo en el navegador falló por problemas de escape.
+- La columna "Billed" ya no se usa.
+- No hay badge "Pending": confundía a los realtors (parecía que nadie había trabajado la orden cuando solo faltaba facturar).
+- El caché KV es obligatorio: la hoja tiene más de 24.000 filas y sin caché se excede el límite de CPU del plan gratuito (error 1102).
+- La llave privada de Google va como **Secret**, nunca como variable normal (se corrompe el base64).
+
+## 6. Seguridad: lo que se corrigió el 2026-12-03
+
+- Cookie de sesión firmada (HMAC-SHA256, `SESSION_SECRET`), 24 h, `HttpOnly; Secure; SameSite=Lax`. Antes era JSON en base64 sin firma: se podía fabricar una cookie con `agent_match` vacío y ver las órdenes de todos los agentes.
+- Un usuario con `agent_match` vacío ve cero órdenes (antes veía todas).
+- Eliminada la ruta `/debug`.
+- Escape de HTML y de datos embebidos (XSS); protección contra fórmulas al escribir en el Sheet.
+- Validación de servicio y longitudes; comparación de contraseñas en tiempo constante; máximo 10 logins fallidos por IP cada 15 min; cabeceras de seguridad; errores internos solo en los logs.
+
+## 7. Deuda técnica conocida
+
+1. **Contraseñas en texto plano** en la pestaña `USERS` (y copiadas al caché KV). Es lo más importante que queda.
+2. **`agent_match` coincide por subcadena** (`includes`): un agente "Jo" vería también los pedidos de "John".
+3. Mínimo de contraseña: 4 caracteres; sin recuperación de contraseña.
+4. La service account tiene permiso de edición sobre todo el documento.
+5. Sin pruebas automáticas en el repo.
+6. Todo el código está en un solo archivo (`worker.js`, con el logo en base64 dentro).
+7. Los usuarios se gestionan editando el Sheet a mano.
+
+## 8. Hoja de ruta: evolucionar estructura y base de datos de usuarios
+
+**Objetivo:** sacar usuarios y accesos de una pestaña del Sheet y llevarlos a una base de datos propia, sin tocar el flujo de órdenes.
+
+### Opción recomendada: Cloudflare D1 (SQL) para usuarios; el Sheet sigue con las órdenes
+- Ya estás en Cloudflare; D1 tiene plan gratuito y se conecta al Worker con un *binding* (sin servidores nuevos).
+- Contraseñas con **hash** (PBKDF2 con sal, vía WebCrypto, disponible en Workers).
+- Permite roles, varios nombres por agente, sesiones revocables y registro de actividad.
+
+Modelo de datos propuesto (borrador):
+
+| Tabla | Campos principales |
+|---|---|
+| `users` | id, email/usuario, nombre, `password_hash`, `password_salt`, rol (`realtor`/`admin`), oficina, activo, creado, último acceso |
+| `agent_aliases` | id, user_id, `agent_name` exacto como aparece en la columna `agent` del Sheet (resuelve la coincidencia por subcadena) |
+| `sessions` (opcional) | id, user_id, expira, revocada — permite "cerrar todas las sesiones" |
+| `audit_log` | id, user_id, acción (login, solicitud, cambio de perfil), fecha, IP |
+
+### Fases propuestas
+1. **Diseño y decisiones** (esta sección): confirmar el modelo, los roles y las funciones del editor; levantar los casos de alias. *(En curso.)*
+2. **Estructura del código:** dividir `worker.js` en módulos (auth, sheets, vistas, rutas) con pruebas automáticas. Esto reduce el riesgo de las fases siguientes.
+3. **Crear D1 y migrar:** importar `USERS` con las contraseñas ya convertidas en hash (el realtor sigue entrando con la misma clave).
+4. **Cambiar el login** para leer de D1 y mapear agentes por `agent_aliases` (coincidencia exacta). Mantener `USERS` como respaldo durante un tiempo.
+5. **Funciones nuevas:** panel de administración para crear y desactivar usuarios, recuperación de contraseña por correo, mejores reglas de contraseña.
+6. **Retirar** la pestaña `USERS` y las contraseñas del Sheet y del caché.
+
+### Alternativas descartadas por ahora
+- **Cloudflare Access / un proveedor de identidad externo** (Google login, Auth0): mejor seguridad, pero los realtors tendrían que tener cuenta con ese proveedor.
+- **Supabase / Firebase:** más funciones, pero agregan un servicio nuevo fuera de Cloudflare.
+
+### Decisiones tomadas (2026-12-03)
+1. **Escala:** hoy 54 usuarios; meta de 100 o más. Son pocos y casi fijos, así que no hace falta diseñar para miles: D1 gratuito sobra y la migración se puede hacer de una vez.
+2. **Identificación:** se mantiene el **nombre** para entrar. En el **primer inicio de sesión** se pedirá un **correo electrónico** (obligatorio para seguir usando el portal), que habilita la recuperación de contraseña. Hasta que lo ingresen, la cuenta funciona igual.
+3. **Rol de administrador:** sí. Las funciones del editor están por definir (ver propuesta abajo).
+4. **Varios nombres por agente:** ocurre a veces. Primero hay que **levantar los casos reales** (qué usuarios aparecen con más de un nombre en la columna `agent` del Sheet) y agruparlos explícitamente en `agent_aliases`: juntos pero no revueltos, es decir, cada alias pertenece a un solo usuario y se asigna a mano o con confirmación, nunca por coincidencia parcial.
+
+### Propuesta: funciones del editor (administrador)
+Para decidir cuáles entran en la primera versión:
+- Ver la lista de usuarios con búsqueda (nombre, oficina, correo, último acceso, estado).
+- Crear un usuario: nombre, oficina, nombres de agente asociados, contraseña temporal que debe cambiar al entrar.
+- Editar nombre, oficina y alias de agente.
+- Desactivar o reactivar un usuario (sin borrarlo, para no perder el historial).
+- Restablecer contraseña (genera una temporal; el usuario la cambia al entrar).
+- Cerrar todas las sesiones de un usuario.
+- Marcar quién todavía no ha dado su correo.
+- Ver el registro de actividad (entradas, solicitudes, cambios de perfil).
+- Detectar nombres en la columna `agent` del Sheet que no pertenecen a ningún usuario ni alias (para ver pedidos "huérfanos").
+- Más adelante: importar usuarios desde CSV, asignar roles adicionales (por ejemplo, solo lectura para tu equipo).
+
+### Casos de alias de agente por definir
+Revisar en el Sheet y clasificar cada caso:
+1. Una persona escrita de varias formas (por ejemplo, "Jeff Arnason" y "Jeff Arnason Team"): un usuario, varios alias.
+2. Dos personas de un mismo equipo que comparten los pedidos: dos usuarios, un alias compartido (requiere definir si ven los mismos pedidos).
+3. Un asistente que ve los pedidos de un realtor: un usuario con alias de otro usuario (lectura).
+4. Nombres con errores de escritura: corregirlos en el Sheet o registrarlos como alias.
+Con la lista real de nombres de la columna `agent` (sin contraseñas ni datos de clientes) se puede armar la tabla de casos.
+
+### Preguntas abiertas
+- ¿Qué funciones del editor entran en la primera versión y cuáles esperan?
+- ¿Quién será administrador además de ti?
+- ¿El correo del primer inicio de sesión será obligatorio desde el primer día o con un plazo?
+- ¿Cómo se enviarán los correos de recuperación? (Cloudflare Email Routing/Workers, o un servicio de envío como Resend o MailChannels; hay que elegir uno.)
+
+## 9. Cómo desplegar (resumen; el detalle está en README.md)
+
+1. Cloudflare → `wrs-portal` → Edit code → pegar `worker.js` → Deploy.
+2. Si falla: Deployments → versión `3489c869` → ⋯ → rollback.
+3. Los secretos `GOOGLE_PRIVATE_KEY` y `SESSION_SECRET` ya están creados en Cloudflare. No guardarlos en GitHub ni compartirlos en chats.
+4. Si un secreto llega a escribirse en un chat o archivo, se considera comprometido: crear uno nuevo y reemplazarlo.
+
+## 10. Para retomar el trabajo con Claude
+
+- El proyecto en Claude se llama **"Consultas Real Estate"**.
+- Repo: `digitalcontempra-sys/wrs-portal`. La app de Claude para GitHub ya está instalada en esa cuenta.
+- Para modificar el portal, decirle a Claude: "trabajemos en wrs-portal, rama nueva desde main". Cada cambio va en una rama y un Pull Request; el despliegue en Cloudflare sigue siendo manual (pegar en Edit code).
+- Nunca pegar contraseñas, claves ni la columna de contraseñas de `USERS` en el chat.
