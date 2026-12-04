@@ -168,6 +168,13 @@ function hmacKey(secret) {
   return crypto.subtle.importKey('raw', enc.encode(secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign', 'verify']);
 }
 
+// Proves which addresses a page was allowed to geocode, so /geo does not need to reload the whole Sheet.
+function geoList(arr) { return [...new Set(arr.map(normAddr))].sort(); }
+async function geoToken(secret, username, list) {
+  const sig = await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode('geo|' + username + '|' + list.join('\n')));
+  return toB64url(new Uint8Array(sig));
+}
+
 // Session = signed cookie holding only the username and an expiry.
 // Office and agent_match are always re-read from the USERS sheet, never from the cookie.
 async function createSession(username, secret) {
@@ -584,17 +591,17 @@ render();
 
 // Map page (On Site): Leaflet is served by this Worker itself (/assets/leaflet.js),
 // tiles come from OpenStreetMap, and addresses are located by /geo (cached in KV).
-function onSiteBody(rows) {
+function onSiteBody(rows, tok) {
   return '<div class="mapwrap">'
     + '<div class="mapcard"><div id="map" role="application" aria-label="Map of signs on site"></div>'
     + '<div class="mapmsg" id="mapmsg" role="status">' + icon('pin') + '<span>Loading map</span></div></div>'
     + '<aside class="maplist"><div class="mh"><b>Signs on site</b><div id="mapstat">' + rows.length + (rows.length === 1 ? ' sign' : ' signs') + '</div></div>'
     + '<div class="mlist" id="mlist"></div></aside></div>'
     + '<script src="/assets/leaflet.js?v=1.9.4"><\/script>'
-    + mapScript(jsonForScript(rows));
+    + mapScript(jsonForScript(rows), jsonForScript(tok));
 }
 
-function mapScript(dataVar) {
+function mapScript(dataVar, tokVar) {
   const js = `
 const I=${jsonForScript(ICONS)};
 const C=${jsonForScript(SVC_COLORS)};
@@ -603,7 +610,7 @@ function ic(n){return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">'+
 function E(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function hexA(h,a){var n=parseInt(h.slice(1),16);return "rgba("+(n>>16&255)+","+(n>>8&255)+","+(n&255)+","+a+")";}
 function fmt(s){var m=String(s||"").match(/^([A-Za-z]{3,9})\\.?\\s+(\\d{1,2})(?:,?\\s*(\\d{4}))?/);if(!m)return s||"";return m[1].charAt(0).toUpperCase()+m[1].slice(1,3).toLowerCase()+" "+m[2]+(m[3]?", "+m[3]:"");}
-var DATA=${dataVar};
+var DATA=${dataVar};var TOK=${tokVar};
 var msg=document.getElementById("mapmsg"),stat=document.getElementById("mapstat"),list=document.getElementById("mlist");
 function say(t,busy){if(!t){msg.hidden=true;return;}msg.hidden=false;msg.querySelector("span").textContent=t;}
 function colorOf(r){return C[(r.service||"").toLowerCase()]||{stripe:"#888780",label:"#5F5E5A"};}
@@ -652,7 +659,7 @@ else if(!items.length){
     var batch=uniq.filter(function(a){var its=byKey[norm(a)];return its[0].state==="wait";}).slice(0,4);
     if(!batch.length){var s=summary();say("");paint();items.forEach(function(it){if(it.marker){}});fit();return;}
     say("Locating "+summary().wait+" of "+items.length+" signs");
-    fetch("/geo",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({addresses:batch}),credentials:"same-origin"})
+    fetch("/geo",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({addresses:batch,all:uniq,tok:TOK}),credentials:"same-origin"})
       .then(function(r){if(!r.ok)throw new Error("geo "+r.status);return r.json();})
       .then(function(res){
         var retry=0;
@@ -732,6 +739,36 @@ export default {
       }});
     }
 
+    // ── GEO: map coordinates for the signs on a user's On Site page (light: no Sheet access) ──
+    if (url.pathname === '/geo' && request.method === 'POST') {
+      if (!sessionUser) return new Response('[]', {status: 401, headers: {'Content-Type': 'application/json'}});
+      let body = {};
+      try { body = await request.json(); } catch (e) {}
+      const batch = Array.isArray(body.addresses) ? body.addresses.slice(0, 4) : [];
+      const list  = geoList(Array.isArray(body.all) ? body.all.slice(0, 400).map(x => String(x || '').slice(0, 200)) : []);
+      const good  = typeof body.tok === 'string' && safeEqual(body.tok, await geoToken(env.SESSION_SECRET, sessionUser, list));
+      const allowed = new Set(good ? list : []);
+      const out = [];
+      let live = 0;
+      for (const a of batch) {
+        const address = String(a || '').slice(0, 200);
+        const key = normAddr(address);
+        if (!allowed.has(key)) { out.push({address, status: 'skip'}); continue; }
+        const kvKey = 'geo:' + key.slice(0, 200);
+        let hit = null;
+        try { hit = await KV.get(kvKey, 'json'); } catch (e) {}
+        if (hit) { out.push(hit.none ? {address, status: 'none'} : {address, status: 'ok', lat: hit.lat, lng: hit.lng}); continue; }
+        if (live >= 2) { out.push({address, status: 'retry'}); continue; }
+        if (live > 0) await sleep(1100); // Nominatim allows 1 request per second
+        live++;
+        const g = await geocodeAddress(address);
+        if (g.retry) { out.push({address, status: 'retry'}); continue; }
+        try { await KV.put(kvKey, JSON.stringify(g), g.none ? {expirationTtl: 604800} : {}); } catch (e) {}
+        out.push(g.none ? {address, status: 'none'} : {address, status: 'ok', lat: g.lat, lng: g.lng});
+      }
+      return new Response(JSON.stringify(out), {headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
+    }
+
     try {
       const privateKeyB64 = env.GOOGLE_PRIVATE_KEY;
       if (!privateKeyB64) throw new Error('GOOGLE_PRIVATE_KEY not set');
@@ -795,33 +832,6 @@ export default {
 
       const onsiteRows = activeRows.filter(r => r._status === 'onsite');
 
-      // ── GEO: find map coordinates for the signs this user has on site ──
-      if (url.pathname === '/geo' && request.method === 'POST') {
-        let asked = [];
-        try { asked = (await request.json()).addresses; } catch (e) {}
-        if (!Array.isArray(asked)) asked = [];
-        const allowed = new Set(onsiteRows.map(r => normAddr(r.address)));
-        const out = [];
-        let live = 0;
-        for (const a of asked.slice(0, 4)) {
-          const address = String(a || '').slice(0, 200);
-          const key = normAddr(address);
-          if (!allowed.has(key)) { out.push({address, status: 'skip'}); continue; }
-          const kvKey = 'geo:' + key.slice(0, 200);
-          let hit = null;
-          try { hit = await KV.get(kvKey, 'json'); } catch (e) {}
-          if (hit) { out.push(hit.none ? {address, status: 'none'} : {address, status: 'ok', lat: hit.lat, lng: hit.lng}); continue; }
-          if (live >= 2) { out.push({address, status: 'retry'}); continue; }
-          if (live > 0) await sleep(1100); // Nominatim allows 1 request per second
-          live++;
-          const g = await geocodeAddress(address);
-          if (g.retry) { out.push({address, status: 'retry'}); continue; }
-          try { await KV.put(kvKey, JSON.stringify(g), g.none ? {expirationTtl: 604800} : {}); } catch (e) {}
-          out.push(g.none ? {address, status: 'none'} : {address, status: 'ok', lat: g.lat, lng: g.lng});
-        }
-        return new Response(JSON.stringify(out), {headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
-      }
-
       // ── SUBMIT ──
       if (url.pathname === '/submit' && request.method === 'POST') {
         const body         = await request.formData();
@@ -866,7 +876,8 @@ export default {
         return html(pageShell(session,'active',...counts,ordersBody(activeRows,'active')));
       }
       if (url.pathname === '/onsite') {
-        return html(pageShell(session,'onsite',...counts,onSiteBody(onsiteRows)));
+        const gl = geoList(onsiteRows.map(r => r.address));
+        return html(pageShell(session,'onsite',...counts,onSiteBody(onsiteRows, await geoToken(env.SESSION_SECRET, session.username, gl))));
       }
       if (url.pathname === '/history') {
         return html(pageShell(session,'history',...counts,ordersBody(historyRows,'history')));
