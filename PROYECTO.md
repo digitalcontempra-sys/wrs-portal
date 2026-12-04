@@ -146,5 +146,8 @@ Con la lista real de nombres de la columna `agent` (sin contraseñas ni datos de
 
 - El proyecto en Claude se llama **"Consultas Real Estate"**.
 - Repo: `digitalcontempra-sys/wrs-portal`. La app de Claude para GitHub ya está instalada en esa cuenta.
-- Para modificar el portal, decirle a Claude: "trabajemos en wrs-portal, rama nueva desde main". Cada cambio va en una rama y un Pull Request; el despliegue en Cloudflare sigue siendo manual (pegar en Edit code).
+- **Flujo acordado (2026-12-03):** Claude hace todo el trabajo de Git: crea la rama, hace el commit, la sube, abre el Pull Request y lo une a `main` (sin que Sebastian tenga que hacerlo en GitHub). Cada cambio sigue yendo en una rama con su PR para que quede el historial y se pueda revertir.
+- **Lo único que sigue siendo manual** es el despliegue en Cloudflare (pegar `worker.js` en Edit code y pulsar Deploy), porque Claude no tiene acceso a la cuenta de Cloudflare.
+- **Pendiente (opcional):** despliegue automático. Cloudflare puede conectarse al repo (Workers & Pages → `wrs-portal` → Settings → Build → Connect to Git) y desplegar solo cada vez que `main` cambie. Antes hay que poner el ID real del KV en `wrangler.jsonc` y decidir si se quiere que todo lo que llegue a `main` se despliegue de inmediato.
+- Para modificar el portal, decirle a Claude: "trabajemos en wrs-portal, rama nueva desde main".
 - Nunca pegar contraseñas, claves ni la columna de contraseñas de `USERS` en el chat.
