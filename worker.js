@@ -437,6 +437,7 @@ function topbar(session) {
     + '<div style="min-width:0"><div class="nm">' + esc(session.username) + '</div>'
     + '<div class="of">' + esc(session.office) + '</div></div></a>'
     + '<nav class="tools">'
+    + '<a class="tool" href="/" title="Home">' + icon('home') + '<span>Home</span></a>'
     + '<a class="tool" href="/profile" title="My profile">' + icon('user') + '<span>Profile</span></a>'
     + '<a class="tool" href="/logout" title="Sign out">' + icon('logout') + '<span>Sign out</span></a>'
     + '</nav></div></header>';
