@@ -53,6 +53,7 @@ function buildRemoveIndex(rows) {
   const idx = new Map();
   for (const r of rows) {
     if ((r.service || '').trim().toLowerCase() !== 'remove' || isIgnored(r)) continue;
+    if (!hasDate(r['driver date'])) continue; // a Remove still in the queue has not happened: the sign is still up
     const k = addrKey(r.address);
     if (!idx.has(k)) idx.set(k, []);
     idx.get(k).push({agent: agentNorm(r.agent), t: parseDay(r.date)});
