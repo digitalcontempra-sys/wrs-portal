@@ -683,34 +683,63 @@ else if(!items.length){
   return '<script>' + js + '<\/script>';
 }
 
-// Turn the address typed in the Sheet into a search that Nominatim understands.
-function geoQuery(address) {
-  let a = String(address || '').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
-  a = a.replace(/(\d+)\s*\/\s*\d+/, '$1'); // "181/183 Wordsworth" -> "181 Wordsworth"
-  if (!/manitoba|\bmb\b/i.test(a)) a += (/,/.test(a) || /winnipeg/i.test(a) ? '' : ', Winnipeg') + ', Manitoba';
-  return a + ', Canada';
+// Turn the address typed in the Sheet into searches Nominatim understands.
+// Returns a few variants, best first; the caller stops at the first one that finds a place.
+const STREET_TYPES = {cres:'Crescent', crescent:'Crescent', rd:'Road', ave:'Avenue', av:'Avenue', dr:'Drive', st:'Street', blvd:'Boulevard',
+  pl:'Place', ct:'Court', cir:'Circle', pkwy:'Parkway', hwy:'Highway', ln:'Lane', terr:'Terrace', ter:'Terrace', trl:'Trail', sq:'Square', bay:'Bay', way:'Way', row:'Row'};
+const DIRS = {n:'North', s:'South', e:'East', w:'West'};
+const AREA_HINTS = {ek:'East Kildonan', wk:'West Kildonan', sj:'St. James', sb:'St. Boniface', sv:'St. Vital', nk:'North Kildonan', fw:'Fort Garry', fg:'Fort Garry', tx:'Transcona'};
+function geoVariants(address) {
+  const raw = String(address || '').replace(/\s+/g, ' ').trim();
+  const hintM = raw.match(/\(([^)]*)\)/);
+  const hintRaw = hintM ? hintM[1].trim() : '';
+  const hint = AREA_HINTS[hintRaw.toLowerCase()] || hintRaw;
+  let a = raw.replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  a = a.replace(/^[A-Za-z]\s+(?=\d)/, '');            // unit letter before the number ("A 278 Harbison")
+  a = a.replace(/(\d+)\s*\/\s*\d+/, '$1');          // "181/183 Wordsworth" -> "181 Wordsworth"
+  const stripNoise = t => t.replace(/[.,]/g, '').trim();
+  let tokens = a.split(' ').map(stripNoise).filter(Boolean);
+  // a lone direction letter at the end ("148 McMeans E") becomes a word
+  let dir = '';
+  if (tokens.length > 2 && DIRS[tokens[tokens.length - 1].toLowerCase()]) dir = DIRS[tokens.pop().toLowerCase()];
+  // the last word is a street type when it is a known abbreviation ("22 oakmont cres")
+  const last = tokens.length > 2 ? tokens[tokens.length - 1].toLowerCase() : '';
+  const expanded = tokens.slice();
+  if (STREET_TYPES[last]) expanded[expanded.length - 1] = STREET_TYPES[last];
+  const street = expanded.join(' ') + (dir ? ' ' + dir : '');
+  const noDir = expanded.join(' ');
+  const place = /manitoba|\bmb\b/i.test(street) ? ', Canada' : (/winnipeg/i.test(street) ? ', Manitoba, Canada' : ', Winnipeg, Manitoba, Canada');
+  const out = [street + place];
+  if (hint) out.push(noDir + ', ' + hint + ', Winnipeg, Manitoba, Canada');
+  if (dir) out.push(noDir + place);
+  return [...new Set(out)].slice(0, 3);
 }
 function normAddr(a) { return String(a || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-// Looks one address up on OpenStreetMap's Nominatim. Returns {lat,lng} | {none:true} | {retry:true}.
+// Looks one address up on OpenStreetMap's Nominatim, trying each variant until one is found.
+// Returns {lat,lng} | {none:true} | {retry:true}.
 async function geocodeAddress(address) {
-  try {
-    const u = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ca'
-      + '&viewbox=-102.2,53.5,-94.5,48.9&q=' + encodeURIComponent(geoQuery(address));
-    const r = await fetch(u, {headers: {
-      'User-Agent': 'wrs-portal/1.0 (Estate Signs HD realtor portal; wrs-portal.digitalcontempra.workers.dev)',
-      'Accept-Language': 'en',
-    }});
-    if (!r.ok) return {retry: true};
-    const j = await r.json();
-    if (!Array.isArray(j) || !j.length) return {none: true};
-    const lat = parseFloat(j[0].lat), lng = parseFloat(j[0].lon);
-    if (!isFinite(lat) || !isFinite(lng)) return {none: true};
-    return {lat, lng};
-  } catch (e) {
-    return {retry: true};
+  const variants = geoVariants(address);
+  for (let k = 0; k < variants.length; k++) {
+    if (k > 0) await sleep(1100); // Nominatim allows 1 request per second
+    try {
+      const u = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ca'
+        + '&viewbox=-102.2,53.5,-94.5,48.9&q=' + encodeURIComponent(variants[k]);
+      const r = await fetch(u, {headers: {
+        'User-Agent': 'wrs-portal/1.0 (Estate Signs HD realtor portal; wrs-portal.digitalcontempra.workers.dev)',
+        'Accept-Language': 'en',
+      }});
+      if (!r.ok) return {retry: true};
+      const j = await r.json();
+      if (!Array.isArray(j) || !j.length) continue;
+      const lat = parseFloat(j[0].lat), lng = parseFloat(j[0].lon);
+      if (isFinite(lat) && isFinite(lng)) return {lat, lng};
+    } catch (e) {
+      return {retry: true};
+    }
   }
+  return {none: true};
 }
 
 
@@ -754,7 +783,7 @@ export default {
         const address = String(a || '').slice(0, 200);
         const key = normAddr(address);
         if (!allowed.has(key)) { out.push({address, status: 'skip'}); continue; }
-        const kvKey = 'geo:' + key.slice(0, 200);
+        const kvKey = 'geo2:' + key.slice(0, 200);
         let hit = null;
         try { hit = await KV.get(kvKey, 'json'); } catch (e) {}
         if (hit) { out.push(hit.none ? {address, status: 'none'} : {address, status: 'ok', lat: hit.lat, lng: hit.lng}); continue; }
