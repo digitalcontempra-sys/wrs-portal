@@ -11,6 +11,14 @@ Portal web para que los realtors clientes de Estate Signs HD vean:
 
 Principio de diseño: **el Google Sheet "Infinity List" sigue siendo la fuente de verdad** de las órdenes. El portal es una vista encima de él; no reemplaza el flujo operativo del equipo (llamadas, formulario web y parser de correo que alimentan el Sheet).
 
+### Principios que no se tocan
+1. **Función central:** cada realtor ve cuántos avisos tiene, sus órdenes activas (En cola / En sitio), su historial, y puede pedir nuevos servicios. Todo cambio se mide contra esto.
+2. **El Sheet es la fuente de verdad** de las órdenes. El portal solo las lee y agrega filas de solicitud; nunca borra ni reescribe órdenes.
+3. **Las reglas de estado no cambian** (sección 5) salvo decisión expresa.
+4. **Nada se rompe en producción:** cada cambio va en una rama, con pruebas, y se despliega solo después de revisarlo. La versión anterior siempre queda disponible para rollback.
+5. **Migración sin saltos:** la pestaña `USERS` se mantiene como respaldo hasta que la base nueva esté probada con datos reales.
+6. **Las contraseñas nunca se comparten por chat.** Las claves actuales se convierten en hash con un script que corre en el computador de Sebastian.
+
 ## 2. Dónde vive cada cosa
 
 | Pieza | Ubicación |
@@ -106,7 +114,22 @@ Modelo de datos propuesto (borrador):
 1. **Escala:** hoy 54 usuarios; meta de 100 o más. Son pocos y casi fijos, así que no hace falta diseñar para miles: D1 gratuito sobra y la migración se puede hacer de una vez.
 2. **Identificación:** se mantiene el **nombre** para entrar. En el **primer inicio de sesión** se pedirá un **correo electrónico** (obligatorio para seguir usando el portal), que habilita la recuperación de contraseña. Hasta que lo ingresen, la cuenta funciona igual.
 3. **Rol de administrador:** sí. Las funciones del editor están por definir (ver propuesta abajo).
-4. **Varios nombres por agente:** ocurre a veces. Primero hay que **levantar los casos reales** (qué usuarios aparecen con más de un nombre en la columna `agent` del Sheet) y agruparlos explícitamente en `agent_aliases`: juntos pero no revueltos, es decir, cada alias pertenece a un solo usuario y se asigna a mano o con confirmación, nunca por coincidencia parcial.
+4. **Varios nombres por agente:** ocurre a veces. Decisión final en la sección "Decisiones de diseño confirmadas (2026-12-04)".
+
+### Decisiones de diseño confirmadas (2026-12-04)
+1. **La coincidencia ayuda, no restringe.** Se mantiene la coincidencia por nombre completo (sin distinguir mayúsculas ni espacios dobles), de modo que "Ed Dale Team", "Paul Evans 204-…" o "Roz Matos / Royce Finley" siguen apareciendo al usuario correspondiente. Se suma una tabla de **alias** para los casos que la coincidencia no resuelve (errores de escritura, nombres distintos). La coincidencia se hará sobre el nombre completo y limpio, no sobre fragmentos, para que un nombre corto nunca capture el de otra persona.
+2. **Una orden puede verla más de un usuario.** Si una orden menciona a dos usuarios, cada uno la ve en su perfil. Hoy ningún nombre de agente cae en dos usuarios, así que no cambia nada visible.
+3. **Alcance inicial:** los 53 usuarios actuales (los que más órdenes generan). Los demás se agregarán después desde el panel de administrador.
+4. **Claves actuales se mantienen** (convertidas en hash), y **todos deben cambiarla en el primer inicio de sesión**, junto con registrar su correo. El mínimo de contraseña sube de 4 a 8 caracteres.
+5. **Quinta columna de `USERS` (sin encabezado):** marca qué realtors **ya usan el portal** (3 de 53 hoy). Es informativa, no controla el acceso. Pasa a ser un campo `portal_activo` en la tabla de usuarios, para seguir el despliegue gradual.
+
+### Datos del Sheet que respaldan el diseño (revisión del 2026-12-04)
+- `Infinity List`: 31.767 órdenes y unos 3.000 nombres de agente distintos; 53 son usuarios del portal.
+- Con coincidencia exacta, 36 usuarios perderían 586 órdenes (cerca del 7 % de las que ven). Por eso se conserva la coincidencia flexible.
+- Esas 586 órdenes: 79 con teléfono pegado al nombre, 230 con sufijo Team/Group/Sign, 253 con co-agente o asistente (por ejemplo "A / B", "A (B)") y 24 con variantes o errores de escritura.
+- Casos con peso real: Jean Ancel (36 órdenes exactas y 129 junto a Stephen Patrick), Royce Finley (98 con otros agentes) y Tony Panchhi (17 con Jessie o Jesse). Los co-agentes no tienen usuario propio.
+- Unos 2.800 nombres de agente no tienen usuario (23.407 órdenes): posibles usuarios futuros.
+- El panel de administrador debe listar los nombres que no pertenecen a ningún usuario ni alias, para detectar casos nuevos.
 
 ### Propuesta: funciones del editor (administrador)
 Para decidir cuáles entran en la primera versión:
@@ -121,19 +144,13 @@ Para decidir cuáles entran en la primera versión:
 - Detectar nombres en la columna `agent` del Sheet que no pertenecen a ningún usuario ni alias (para ver pedidos "huérfanos").
 - Más adelante: importar usuarios desde CSV, asignar roles adicionales (por ejemplo, solo lectura para tu equipo).
 
-### Casos de alias de agente por definir
-Revisar en el Sheet y clasificar cada caso:
-1. Una persona escrita de varias formas (por ejemplo, "Jeff Arnason" y "Jeff Arnason Team"): un usuario, varios alias.
-2. Dos personas de un mismo equipo que comparten los pedidos: dos usuarios, un alias compartido (requiere definir si ven los mismos pedidos).
-3. Un asistente que ve los pedidos de un realtor: un usuario con alias de otro usuario (lectura).
-4. Nombres con errores de escritura: corregirlos en el Sheet o registrarlos como alias.
-Con la lista real de nombres de la columna `agent` (sin contraseñas ni datos de clientes) se puede armar la tabla de casos.
-
 ### Preguntas abiertas
 - ¿Qué funciones del editor entran en la primera versión y cuáles esperan?
-- ¿Quién será administrador además de ti?
-- ¿El correo del primer inicio de sesión será obligatorio desde el primer día o con un plazo?
-- ¿Cómo se enviarán los correos de recuperación? (Cloudflare Email Routing/Workers, o un servicio de envío como Resend o MailChannels; hay que elegir uno.)
+- ¿Quién será administrador además de Sebastian?
+- ¿El correo del primer inicio de sesión es obligatorio desde el primer día o con un plazo?
+- ¿Cómo se enviarán los correos de recuperación? (Cloudflare Email Routing/Workers, o un servicio de envío como Resend o MailChannels.)
+- ¿Cuál es el usuario número 54 que se mencionó al principio? (`USERS` tiene 53.)
+- Mejoras de **diseño visual**: se recopilan y se aplican en una fase aparte, para no mezclarlas con el cambio de usuarios.
 
 ## 9. Cómo desplegar (resumen; el detalle está en README.md)
 
