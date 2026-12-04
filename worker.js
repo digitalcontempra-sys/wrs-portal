@@ -625,8 +625,8 @@ DATA.forEach(function(r,i){var k=norm(r.address);var it={r:r,key:k,i:i,state:"wa
 function row(it){
   var c=colorOf(it.r);
   return '<button type="button" class="mi" data-i="'+it.i+'"><div class="tile" style="background:'+hexA(c.stripe,.15)+';color:'+c.label+'">'+ic(iconOf(it.r))+'</div>'
-    +'<div class="tx"><div class="a">'+E(it.r.address)+'</div><div class="s">'+E(it.r.service)+(it.r.completed_date?', since '+E(fmt(it.r.completed_date)):'')+'</div></div>'
-    +(it.state==="none"?'<span class="off">Not on map</span>':'')+'</button>';
+    +'<div class="tx"><div class="a">'+E(it.r.address)+'</div><div class="s">'+E(it.r.service)+(it.r.completed_date?', since '+E(fmt(it.r.completed_date)):'')+'</div>'+(it.state==="none"&&it.why?'<div class="s" style="color:#a1a1a6">'+E(it.why)+'</div>':'')+'</div>'
+    +(it.state==="none"?'<span class="off">Not on map</span>':(it.state==="busy"?'<span class="off">Retry later</span>':''))+'</button>';
 }
 function paint(){list.innerHTML=items.length?items.map(row).join(""):'<div class="empty" style="box-shadow:none;padding:40px 16px">'+ic("sign")+'<h3>No signs on site</h3><p>Signs that are installed will appear here.</p></div>';}
 paint();
@@ -647,7 +647,7 @@ else if(!items.length){
     it.marker=mk;it.state="ok";
   }
   function summary(){
-    var ok=0,none=0,wait=0;items.forEach(function(i){if(i.state==="ok")ok++;else if(i.state==="none")none++;else wait++;});
+    var ok=0,none=0,wait=0;items.forEach(function(i){if(i.state==="ok")ok++;else if(i.state==="none"||i.state==="busy")none++;else wait++;});
     stat.textContent=ok+(ok===1?" sign":" signs")+" on the map"+(none?", "+none+" could not be placed":"")+(wait?", locating "+wait+"...":"");
     return {ok:ok,none:none,wait:wait};
   }
@@ -670,12 +670,12 @@ else if(!items.length){
         res.forEach(function(g){
           var its=byKey[norm(g.address)]||[];
           if(g.status==="ok"){its.forEach(function(it){place(it,g.lat,g.lng);});}
-          else if(g.status==="none"||g.status==="skip"){its.forEach(function(it){it.state="none";});}
+          else if(g.status==="none"||g.status==="skip"){its.forEach(function(it){it.state="none";it.why=g.why||"";});}
           else{retry++;}
         });
         paint();summary();
         if(!fitted&&group.getLayers().length){fitted=true;fit();}
-        if(retry){tries++;if(tries>12){uniq.forEach(function(a){byKey[norm(a)].forEach(function(it){if(it.state==="wait")it.state="none";});});paint();summary();say("");return;}setTimeout(step,1500);}
+        if(retry){tries++;if(tries>12){uniq.forEach(function(a){byKey[norm(a)].forEach(function(it){if(it.state==="wait")it.state="busy";});});paint();summary();say("The map service is busy. Reload in a minute to finish.");return;}setTimeout(step,1500);}
         else{step();}
       })
       .catch(function(){tries++;if(tries>5){say("Some signs could not be located right now. Try again in a few minutes.");return;}setTimeout(step,2000);});
@@ -730,6 +730,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 // Returns {lat,lng} | {none:true} | {retry:true}.
 async function geocodeAddress(address) {
   const variants = geoVariants(address);
+  let why = 'No match in OpenStreetMap';
   for (let k = 0; k < variants.length; k++) {
     if (k > 0) await sleep(1100); // Nominatim allows 1 request per second
     try {
@@ -742,15 +743,16 @@ async function geocodeAddress(address) {
       if (!r.ok) return {retry: true};
       const j = await r.json();
       if (!Array.isArray(j) || !j.length) continue;
-      if (variants[k].wide && !(j[0].address && j[0].address.house_number)) continue; // wide search: exact house only
-      if (Number(j[0].place_rank) < 26) continue; // parks, bridges, suburbs: too vague to trust
+      const dn = String(j[0].display_name || '').split(',').slice(0, 2).join(',').slice(0, 80);
+      if (variants[k].wide && !(j[0].address && j[0].address.house_number)) { why = 'Only a street match outside Winnipeg: ' + dn; continue; }
+      if (Number(j[0].place_rank) < 26) { why = 'Match too vague: ' + dn; continue; } // parks, bridges, suburbs: too vague to trust
       const lat = parseFloat(j[0].lat), lng = parseFloat(j[0].lon);
       if (isFinite(lat) && isFinite(lng)) return {lat, lng};
     } catch (e) {
       return {retry: true};
     }
   }
-  return {none: true};
+  return {none: true, why};
 }
 
 
@@ -797,14 +799,14 @@ export default {
         const kvKey = 'geo3:' + key.slice(0, 200);
         let hit = null;
         try { hit = await KV.get(kvKey, 'json'); } catch (e) {}
-        if (hit) { out.push(hit.none ? {address, status: 'none'} : {address, status: 'ok', lat: hit.lat, lng: hit.lng}); continue; }
+        if (hit) { out.push(hit.none ? {address, status: 'none', why: hit.why || ''} : {address, status: 'ok', lat: hit.lat, lng: hit.lng}); continue; }
         if (live >= 2) { out.push({address, status: 'retry'}); continue; }
         if (live > 0) await sleep(1100); // Nominatim allows 1 request per second
         live++;
         const g = await geocodeAddress(address);
         if (g.retry) { out.push({address, status: 'retry'}); continue; }
         try { await KV.put(kvKey, JSON.stringify(g), g.none ? {expirationTtl: 604800} : {}); } catch (e) {}
-        out.push(g.none ? {address, status: 'none'} : {address, status: 'ok', lat: g.lat, lng: g.lng});
+        out.push(g.none ? {address, status: 'none', why: g.why || ''} : {address, status: 'ok', lat: g.lat, lng: g.lng});
       }
       return new Response(JSON.stringify(out), {headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
     }
