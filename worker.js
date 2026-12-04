@@ -427,7 +427,9 @@ input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 
  .stat .lb{font-size:12px}
  .stat .bub{display:none}
  .seg{width:100%}
- .seg a{flex:1;justify-content:center;padding:8px 6px;gap:5px;font-size:13px}
+ .seg a{flex:1;justify-content:center;padding:8px 4px;gap:4px;font-size:12.5px}
+ .seg a .ic{display:none}
+ .seg .ct{padding:1px 6px}
  .navrow .btn{width:100%}
  .tool span{display:none}
  .tool{padding:0 11px}
@@ -457,7 +459,7 @@ function heroHTML(q, o, h) {
     + '<div class="d"><b id="clkW">' + esc(n.weekday) + '</b><span id="clkD">' + esc(n.date) + '</span></div>'
     + '<div class="z">' + icon('pin') + '<span>Winnipeg time <span id="clkZ">' + esc(n.tz) + '</span></span></div></div>'
     + '<div class="stats">'
-    + '<a class="stat q" href="/">' + '<div class="top"><span class="lb">In queue</span><span class="bub">' + icon('clock') + '</span></div><div class="nu">' + q + '</div></a>'
+    + '<a class="stat q" href="/queue">' + '<div class="top"><span class="lb">In queue</span><span class="bub">' + icon('clock') + '</span></div><div class="nu">' + q + '</div></a>'
     + '<a class="stat o" href="/onsite">' + '<div class="top"><span class="lb">On site</span><span class="bub">' + icon('pin') + '</span></div><div class="nu">' + o + '</div></a>'
     + '<a class="stat h" href="/history">' + '<div class="top"><span class="lb">Completed</span><span class="bub">' + icon('check') + '</span></div><div class="nu">' + h + '</div></a>'
     + '</div></section>';
@@ -469,6 +471,7 @@ function navHTML(page, q, o, h) {
     + (count === null ? '' : '<span class="ct">' + count + '</span>') + '</a>';
   return '<div class="navrow"><nav class="seg" aria-label="Sections">'
     + t('/', 'active', 'Active', 'layers', q + o)
+    + t('/queue', 'queue', 'In Queue', 'clock', q)
     + t('/onsite', 'onsite', 'On Site', 'map', o)
     + t('/history', 'history', 'History', 'calendar', h)
     + '</nav>'
@@ -487,7 +490,7 @@ function clockScript() {
 }
 
 function pageShell(session, page, q, o, h, body) {
-  const dash = page === 'active' || page === 'onsite' || page === 'history';
+  const dash = page === 'active' || page === 'queue' || page === 'onsite' || page === 'history';
   const leaflet = page === 'onsite' ? '<link rel="stylesheet" href="/assets/leaflet.css?v=1.9.4">' : '';
   return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
     + '<title>Where Realtors Shop Portal</title><style>' + BASE_CSS + '</style>' + leaflet + '</head><body>'
@@ -566,6 +569,7 @@ function card(r){
 }
 function empty(searching){
   if(searching)return '<div class="empty">'+ic("search")+'<h3>No orders match</h3><p>Try a different address or clear the filters.</p><button class="btn dark" type="button" id="clr">Clear filters</button></div>';
+  if(KIND==="queue")return '<div class="empty">'+ic("clock")+'<h3>Nothing in the queue</h3><p>New requests wait here until they are installed.</p><a class="btn" href="/request">'+ic("plus")+'Service request</a></div>';
   if(KIND==="history")return '<div class="empty">'+ic("calendar")+'<h3>No completed orders yet</h3><p>Finished orders will appear here.</p></div>';
   return '<div class="empty">'+ic("sign")+'<h3>No active signs</h3><p>Request a service and it will show up here.</p><a class="btn" href="/request">'+ic("plus")+'Service request</a></div>';
 }
@@ -733,6 +737,7 @@ async function geocodeAddress(address) {
       if (!r.ok) return {retry: true};
       const j = await r.json();
       if (!Array.isArray(j) || !j.length) continue;
+      if (Number(j[0].place_rank) < 26) continue; // parks, bridges, suburbs: too vague to trust
       const lat = parseFloat(j[0].lat), lng = parseFloat(j[0].lon);
       if (isFinite(lat) && isFinite(lng)) return {lat, lng};
     } catch (e) {
@@ -903,6 +908,9 @@ export default {
       const counts = [qCount, oCount, historyRows.length];
       if (url.pathname === '/') {
         return html(pageShell(session,'active',...counts,ordersBody(activeRows,'active')));
+      }
+      if (url.pathname === '/queue') {
+        return html(pageShell(session,'queue',...counts,ordersBody(activeRows.filter(r => r._status === 'queue'),'queue')));
       }
       if (url.pathname === '/onsite') {
         const gl = geoList(onsiteRows.map(r => r.address));
