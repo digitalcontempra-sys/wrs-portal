@@ -716,7 +716,12 @@ function geoVariants(address) {
   const out = [street + place];
   if (hint) out.push(noDir + ', ' + hint + ', Winnipeg, Manitoba, Canada');
   if (dir) out.push(noDir + place);
-  return [...new Set(out)].slice(0, 3);
+  // Last resort: the rest of Manitoba (Headingley, East St. Paul, Springfield...). Marked wide so the
+  // caller only trusts it when the result has the exact house number.
+  const wide = (/manitoba|\bmb\b/i.test(street) ? street : street + ', Manitoba, Canada');
+  const list = [...new Set(out)].slice(0, 3).map(q => ({q, wide: false}));
+  if (!list.some(v => v.q === wide)) list.push({q: wide, wide: true});
+  return list;
 }
 function normAddr(a) { return String(a || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -729,7 +734,7 @@ async function geocodeAddress(address) {
     if (k > 0) await sleep(1100); // Nominatim allows 1 request per second
     try {
       const u = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ca'
-        + '&viewbox=-102.2,53.5,-94.5,48.9&q=' + encodeURIComponent(variants[k]);
+        + '&addressdetails=1&viewbox=-102.2,53.5,-94.5,48.9&q=' + encodeURIComponent(variants[k].q);
       const r = await fetch(u, {headers: {
         'User-Agent': 'wrs-portal/1.0 (Estate Signs HD realtor portal; wrs-portal.digitalcontempra.workers.dev)',
         'Accept-Language': 'en',
@@ -737,6 +742,7 @@ async function geocodeAddress(address) {
       if (!r.ok) return {retry: true};
       const j = await r.json();
       if (!Array.isArray(j) || !j.length) continue;
+      if (variants[k].wide && !(j[0].address && j[0].address.house_number)) continue; // wide search: exact house only
       if (Number(j[0].place_rank) < 26) continue; // parks, bridges, suburbs: too vague to trust
       const lat = parseFloat(j[0].lat), lng = parseFloat(j[0].lon);
       if (isFinite(lat) && isFinite(lng)) return {lat, lng};
@@ -788,7 +794,7 @@ export default {
         const address = String(a || '').slice(0, 200);
         const key = normAddr(address);
         if (!allowed.has(key)) { out.push({address, status: 'skip'}); continue; }
-        const kvKey = 'geo2:' + key.slice(0, 200);
+        const kvKey = 'geo3:' + key.slice(0, 200);
         let hit = null;
         try { hit = await KV.get(kvKey, 'json'); } catch (e) {}
         if (hit) { out.push(hit.none ? {address, status: 'none'} : {address, status: 'ok', lat: hit.lat, lng: hit.lng}); continue; }
