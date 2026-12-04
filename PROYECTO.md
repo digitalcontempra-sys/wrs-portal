@@ -145,9 +145,9 @@ Para decidir cuáles entran en la primera versión:
 - Más adelante: importar usuarios desde CSV, asignar roles adicionales (por ejemplo, solo lectura para tu equipo).
 
 ### Administración y recuperación de acceso (decidido 2026-12-04)
-- **Tres administradores:** Sebastian, Jeff Baumer y "MB" (confirmar nombre completo y usuario). Entran con el mismo login de nombre y contraseña; la diferencia es el rol `admin` en la tabla de usuarios. Mínimo de contraseña para administradores: 12 caracteres.
+- **Un solo administrador por ahora: Sebastian** (decidido 2026-12-04). Jeff Baumer y "MB" no se agregan por ahora. Entra con el mismo login de nombre y contraseña; la diferencia es el rol `admin` en la tabla de usuarios. Mínimo de contraseña para administradores: 12 caracteres.
 - **Sin correos automáticos:** el portal no envía correos, para no depender de servicios de pago ni de terceros. El correo que se pide en el primer inicio de sesión queda solo como dato de contacto y para verificar la identidad cuando alguien pide ayuda.
-- **Recuperación de acceso:** el realtor se lo pide a un administrador, que genera una clave temporal desde el panel; el realtor la cambia al entrar. Si un administrador olvida su clave, otro administrador la restablece. Último recurso: restablecimiento de emergencia desde la cuenta de Cloudflare (comando sobre la base D1).
+- **Recuperación de acceso:** el realtor se lo pide a un administrador, que genera una clave temporal desde el panel; el realtor la cambia al entrar. Como hay un solo administrador, si él olvida su clave el camino es el restablecimiento de emergencia (más adelante se puede sumar un segundo administrador). Último recurso: restablecimiento de emergencia desde la cuenta de Cloudflare (comando sobre la base D1).
 - Nota: Cloudflare Email Routing solo *recibe* correos, y el envío gratuito de MailChannels para Workers terminó en 2024. Enviar correos desde el portal implicaría un servicio externo, por eso se descarta.
 
 ### Fase de diseño visual y pestaña "On Site" (requisitos de Sebastian, 2026-12-04)
@@ -162,12 +162,21 @@ Solo cambia la presentación; las reglas de estado y los datos no se tocan. Refe
 - La política de seguridad de contenido (CSP) del portal deberá ampliarse para permitir el mapa.
 - Se hace en una rama propia, con revisión visual antes de desplegar.
 
+### Estado de la fase de diseño (2026-12-04)
+- **Hecha y fusionada a main (PR #6); falta desplegar** (Sebastian pega `worker.js` en Edit code y pulsa Deploy). Aprobada por Sebastian tras revisar capturas.
+- Mapa: **OpenStreetMap + Leaflet 1.9.4**, servido por el propio Worker (`/assets/leaflet.js` y `.css`). Las direcciones se buscan en Nominatim desde el servidor (`/geo`), máx. 1 por segundo, y el resultado se guarda en KV (`geo:<dirección>`; las no encontradas se reintentan a los 7 días).
+- Límites a vigilar: el plan gratuito de KV permite ~1.000 escrituras por día (cada dirección nueva usa una); las políticas de uso de OSM/Nominatim piden atribución (ya incluida) y uso moderado.
+- Direcciones incompletas pueden no ubicarse; en la lista aparecen como "Not on map".
+- `today()` ahora usa hora de Manitoba. El reloj se actualiza en el navegador cada segundo.
+- `worker.js` pesa ~265 KB por llevar Leaflet incluido.
+
+### Decisiones del 2026-12-04 (14:19)
+- Administrador: solo Sebastian por ahora. Mapa: OpenStreetMap (decidido).
+- **Importar realtors por CSV** entra en el editor (fase 2).
+- Orden de fases aprobado: primero diseño y mapa (hecho), después usuarios y base de datos D1 (cambio de más riesgo).
+
 ### Preguntas abiertas
-- ¿Quién es "MB" (nombre completo y usuario)?
-- ¿Mapa gratuito (OpenStreetMap) o Google Maps?
-- ¿Qué funciones del editor entran en la primera versión?
-- Orden de las fases: ¿primero el diseño y el mapa, o primero usuarios y base de datos?
-- Mejoras de diseño visual adicionales que Sebastian quiera agregar.
+- Mejoras de diseño adicionales que Sebastian quiera agregar tras ver el portal en producción.
 
 ## 9. Cómo desplegar (resumen; el detalle está en README.md)
 
