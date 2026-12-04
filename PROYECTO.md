@@ -103,7 +103,7 @@ Modelo de datos propuesto (borrador):
 2. **Estructura del código:** dividir `worker.js` en módulos (auth, sheets, vistas, rutas) con pruebas automáticas. Esto reduce el riesgo de las fases siguientes.
 3. **Crear D1 y migrar:** importar `USERS` con las contraseñas ya convertidas en hash (el realtor sigue entrando con la misma clave).
 4. **Cambiar el login** para leer de D1 y mapear agentes por `agent_aliases` (coincidencia exacta). Mantener `USERS` como respaldo durante un tiempo.
-5. **Funciones nuevas:** panel de administración para crear y desactivar usuarios, recuperación de contraseña por correo, mejores reglas de contraseña.
+5. **Funciones nuevas:** panel de administración para crear y desactivar usuarios, restablecimiento de contraseña por un administrador, mejores reglas de contraseña.
 6. **Retirar** la pestaña `USERS` y las contraseñas del Sheet y del caché.
 
 ### Alternativas descartadas por ahora
@@ -112,7 +112,7 @@ Modelo de datos propuesto (borrador):
 
 ### Decisiones tomadas (2026-12-03)
 1. **Escala:** hoy 54 usuarios; meta de 100 o más. Son pocos y casi fijos, así que no hace falta diseñar para miles: D1 gratuito sobra y la migración se puede hacer de una vez.
-2. **Identificación:** se mantiene el **nombre** para entrar. En el **primer inicio de sesión** se pedirá un **correo electrónico** (obligatorio para seguir usando el portal), que habilita la recuperación de contraseña. Hasta que lo ingresen, la cuenta funciona igual.
+2. **Identificación:** se mantiene el **nombre** para entrar. En el **primer inicio de sesión** se pedirá un **correo electrónico** como dato de contacto. El portal **no envía correos** (ver "Administración y recuperación de acceso").
 3. **Rol de administrador:** sí. Las funciones del editor están por definir (ver propuesta abajo).
 4. **Varios nombres por agente:** ocurre a veces. Decisión final en la sección "Decisiones de diseño confirmadas (2026-12-04)".
 
@@ -144,13 +144,30 @@ Para decidir cuáles entran en la primera versión:
 - Detectar nombres en la columna `agent` del Sheet que no pertenecen a ningún usuario ni alias (para ver pedidos "huérfanos").
 - Más adelante: importar usuarios desde CSV, asignar roles adicionales (por ejemplo, solo lectura para tu equipo).
 
+### Administración y recuperación de acceso (decidido 2026-12-04)
+- **Tres administradores:** Sebastian, Jeff Baumer y "MB" (confirmar nombre completo y usuario). Entran con el mismo login de nombre y contraseña; la diferencia es el rol `admin` en la tabla de usuarios. Mínimo de contraseña para administradores: 12 caracteres.
+- **Sin correos automáticos:** el portal no envía correos, para no depender de servicios de pago ni de terceros. El correo que se pide en el primer inicio de sesión queda solo como dato de contacto y para verificar la identidad cuando alguien pide ayuda.
+- **Recuperación de acceso:** el realtor se lo pide a un administrador, que genera una clave temporal desde el panel; el realtor la cambia al entrar. Si un administrador olvida su clave, otro administrador la restablece. Último recurso: restablecimiento de emergencia desde la cuenta de Cloudflare (comando sobre la base D1).
+- Nota: Cloudflare Email Routing solo *recibe* correos, y el envío gratuito de MailChannels para Workers terminó en 2024. Enviar correos desde el portal implicaría un servicio externo, por eso se descarta.
+
+### Fase de diseño visual y pestaña "On Site" (requisitos de Sebastian, 2026-12-04)
+Solo cambia la presentación; las reglas de estado y los datos no se tocan. Referencia visual: el dashboard de Contempra (`contempra-dashboard`).
+- Estilo moderno y elegante, tipo Apple, coherente con el dashboard de Contempra: logo, reloj, tarjetas de resumen, filtros tipo pastilla.
+- Mejor organización: en lugar de listas, **tarjetas de orden** más útiles, y un tablero con la información agrupada (resumen arriba, filtros, tarjetas).
+- **Iconos** (SVG integrados, sin dependencias externas) en lugar de emojis.
+- **Reloj con hora y fecha en zona horaria de Manitoba** (America/Winnipeg), calculado en el navegador.
+- Pestañas: **Active · On Site · History** + Service Request. La pestaña nueva **On Site** muestra un **mapa con un punto por cada aviso instalado**.
+- Mapa: la opción gratuita es OpenStreetMap con Leaflet (sin clave ni cuenta de facturación). Google Maps requiere clave de API y una cuenta de facturación con tarjeta, aunque su uso a este volumen probablemente quede dentro del crédito mensual gratuito. Decisión pendiente.
+- Las direcciones del Sheet son incompletas (por ejemplo, "99 quayside", sin ciudad). Hay que convertirlas en coordenadas (geocodificar), asumiendo Winnipeg, MB por defecto, guardar el resultado en caché y marcar las que no se puedan ubicar.
+- La política de seguridad de contenido (CSP) del portal deberá ampliarse para permitir el mapa.
+- Se hace en una rama propia, con revisión visual antes de desplegar.
+
 ### Preguntas abiertas
-- ¿Qué funciones del editor entran en la primera versión y cuáles esperan?
-- ¿Quién será administrador además de Sebastian?
-- ¿El correo del primer inicio de sesión es obligatorio desde el primer día o con un plazo?
-- ¿Cómo se enviarán los correos de recuperación? (Cloudflare Email Routing/Workers, o un servicio de envío como Resend o MailChannels.)
-- ¿Cuál es el usuario número 54 que se mencionó al principio? (`USERS` tiene 53.)
-- Mejoras de **diseño visual**: se recopilan y se aplican en una fase aparte, para no mezclarlas con el cambio de usuarios.
+- ¿Quién es "MB" (nombre completo y usuario)?
+- ¿Mapa gratuito (OpenStreetMap) o Google Maps?
+- ¿Qué funciones del editor entran en la primera versión?
+- Orden de las fases: ¿primero el diseño y el mapa, o primero usuarios y base de datos?
+- Mejoras de diseño visual adicionales que Sebastian quiera agregar.
 
 ## 9. Cómo desplegar (resumen; el detalle está en README.md)
 
