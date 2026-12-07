@@ -522,13 +522,13 @@ await t('dashboard: six equal KPI cards (clock first, maintenance last and small
   assert.ok(order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), 'order ' + order);
   assert.equal((kp.match(/<section class="card k|<a class="card k/g) || []).length, 6);
   assert.ok(!/class="card k mt"/.test(kp)); assert.match(kp, /No new requests/);
-  assert.match(kp, /id="ck-t">\d{1,2}:\d{2}<\/span>/); assert.match(kp, /Week \d+ &middot; \d+ days left in 20\d\d/);
+  assert.match(kp, /id="ck-h">\d{1,2}<\/span><i class="cl">:<\/i><span id="ck-m">\d{2}<\/span>/); assert.match(kp, /Week \d+ &middot; \d+ days left in 20\d\d/);
   // run the clock script the page ships, with a fake document, at a known instant (Mon Dec 7 2026, 19:56 UTC; the expected local time comes from the same time zone data)
   const code = /<script>(\(function\(\)\{var cp=[\s\S]*?)<\/script>/.exec(kp)[1], el = {}, doc = {getElementById: id => (el[id] = el[id] || {}), addEventListener() {}};
   let tick; const vm = await import('node:vm');
   vm.runInNewContext(code, {document: doc, Date: class extends Date { static now() { return Date.UTC(2026, 11, 7, 19, 56, 0); } }, Intl, setInterval: fn => { tick = fn; }});
   const want = new Intl.DateTimeFormat('en-US', {timeZone: 'America/Winnipeg', hour: 'numeric', minute: '2-digit', hour12: true}).format(new Date(Date.UTC(2026, 11, 7, 19, 56))).split(/\s/);
-  tick(); assert.equal(el['ck-t'].textContent, want[0]); assert.equal(el['ck-p'].textContent, want[1]); assert.equal(el['ck-w'].textContent, 'Monday'); assert.equal(el['ck-d'].textContent, 'December 7, 2026');
+  tick(); assert.equal(el['ck-h'].textContent + ':' + el['ck-m'].textContent, want[0]); assert.equal(el['ck-p'].textContent, want[1]); assert.equal(el['ck-w'].textContent, 'Monday'); assert.equal(el['ck-d'].textContent, 'December 7, 2026');
   assert.equal(el['ck-k'].textContent, 'Week 50 \u00b7 24 days left in 2026');
   await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {message: 'leaning'}});
   const m = await (await call(e, '/admin', {cookie: adm})).text();
