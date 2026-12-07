@@ -494,6 +494,27 @@ await t('dashboard: KPIs, trend arrows, escaping, 5-minute cache, stale copy on 
   assert.match(await (await call(e, '/admin', {cookie: adm})).text(), /No data yet/);
 });
 
+await t('dashboard map: set-up hint without GEO data; with data it draws the 12 areas with counts, percentages, progress and unplaced notes', async () => {
+  globalThis.__snap = SNAP; globalThis.__dashFail = false;
+  const {e, adm, kv} = await adminSetup();
+  globalThis.__dash = DASH; kv._m.delete('dash_v1');
+  const none = await (await call(e, '/admin', {cookie: adm})).text();
+  assert.match(none, /Signs on site by area/); assert.match(none, /create an empty tab named <b>GEO<\/b>/); assert.ok(!/class="amap"/.test(none));
+  const ids = ['W01','W02','W03','W04','W05','W06','W07','W08','W09','W10','W11','W12'], n = [100,200,300,400,500,600,700,800,900,1000,1100,1200];
+  const withGeo = DASH.concat(ids.map((id, i) => ['area', id, String(n[i])]), [['area', 'other', '300'], ['geo', 'located', '8100'], ['geo', 'unplaced', '60'], ['geo', 'pending', '1000'], ['geo', 'calls_today', '980']]);
+  globalThis.__dash = withGeo; kv._m.delete('dash_v1');
+  const b = await (await call(e, '/admin', {cookie: adm})).text();
+  const svg = b.slice(b.indexOf('<svg class="amap"'), b.indexOf('</svg>', b.indexOf('<svg class="amap"')));
+  assert.equal((svg.match(/<path d="M/g) || []).length, 12);
+  for (const nm of ['St. James-Assiniboia', 'Assiniboine South', 'Fort Garry', 'St. Vital', 'St. Boniface', 'Transcona', 'River East', 'Seven Oaks', 'Inkster', 'Point Douglas', 'Downtown', 'River Heights']) assert.ok(b.includes('>' + nm + '</text>'), nm);
+  assert.match(b, /<tspan[^>]*> · 14%<\/tspan>/);                                        // Downtown 1100 of 7800 placed (counts + other)
+  assert.match(b, /Surroundings<small>/); assert.match(b, /<b>300<\/b><em>4%<\/em>/);
+  assert.match(b, /Mapping in progress\.<\/b> 8,100 of 9,160 signs located/); assert.match(b, /60 signs could not be placed/);
+  const t = await (await call(e, '/admin', {cookie: adm})).text(); assert.equal(t, b);
+  globalThis.__dash = withGeo.map(r => (r[0] === 'geo' && r[1] === 'pending') ? ['geo', 'pending', '0'] : r); kv._m.delete('dash_v1');
+  const done = await (await call(e, '/admin', {cookie: adm})).text(); assert.ok(!/Mapping in progress/.test(done));
+});
+
 await t('admin lands on the dashboard: login, and the realtor pages, all go to /admin', async () => {
   const {e, adm, ali} = await adminSetup();
   const lg = await call(e, '/login', {method: 'POST', form: {username: 'Portal Admin', password: 'adminpass1234'}});

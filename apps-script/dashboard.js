@@ -1,5 +1,7 @@
 // ── Dashboard refresh. Reads 'Infinity List' and writes ONLY the tabs ACTIVE, DASHBOARD and SNAPSHOTS. ──
-const SRC_TAB = 'Infinity List', ACTIVE_TAB = 'ACTIVE', DASH_TAB = 'DASHBOARD', SNAP_TAB = 'SNAPSHOTS', SIGNS_TAB = 'SIGNS';
+const SRC_TAB = 'Infinity List', ACTIVE_TAB = 'ACTIVE', DASH_TAB = 'DASHBOARD', SNAP_TAB = 'SNAPSHOTS', SIGNS_TAB = 'SIGNS', GEO_TAB = 'GEO';
+const GEO_DAILY_CALLS = 1000, GEO_BUDGET_MS = 100000, GEO_HEAD = ['key', 'address', 'lat', 'lng', 'locality', 'status', 'calls', 'when'];
+const clockMs = function () { return Date.now(); }; // replaced in tests
 const TZ = 'America/Winnipeg', RECENT_DAYS = 90, DAY_MS = 86400000;
 const BUCKETS = [['0-30 days', 0, 30], ['31-90 days', 31, 90], ['91-180 days', 91, 180], ['181-365 days', 181, 365], ['Over 1 year', 366, 1e9]];
 const nowFn = function () { return new Date(); }; // replaced in tests
@@ -97,8 +99,85 @@ function analyze_(rows, today) {
     const d = age[i] === null ? '' : age[i];
     signs.push([status[i], d, rows[i].date, rows[i].address, rows[i].service, rows[i].agent, rows[i].office, signLine(status[i], d, rows[i].date, rows[i].address, rows[i].service, rows[i].agent, rows[i].office)]);
   });
-  return {status: status, age: age, table: T, signs: signs, kpi: {onsite: onsite.length, queue: queue.length, r7: r7, r30: r30, agents: agents.size,
+  return {status: status, age: age, table: T, signs: signs, onsiteAddrs: onsite.map(function (i) { return rows[i].address; }), kpi: {onsite: onsite.length, queue: queue.length, r7: r7, r30: r30, agents: agents.size,
     gt90: onAges.filter(function (a) { return a > 90; }).length, gt365: onAges.filter(function (a) { return a > 365; }).length, pend: pendRemove.length}};
+}
+
+// ── Map data: geocode On site addresses a few at a time (Google's Maps service in Apps Script), remember every answer in the
+// optional GEO tab, and count signs per community area. The tab is only ever appended to, so a hand-fixed row is kept.
+// A sign counts as "Surroundings" when Google says it is outside Winnipeg (Headingley, East St. Paul...) or outside all areas.
+const geoKey_ = function (a) { return String(a || '').toLowerCase().replace(/\s+/g, ' ').trim(); };
+const GEO_BOX = {s: 49.62, w: -97.55, n: 50.15, e: -96.80};
+
+function geocodeOne_(address) {
+  const vars = geoVariants(address).filter(function (v) { return !v.wide; }).slice(0, 2);
+  let calls = 0;
+  for (let k = 0; k < vars.length; k++) {
+    const res = Maps.newGeocoder().setRegion('ca').setBounds(GEO_BOX.s, GEO_BOX.w, GEO_BOX.n, GEO_BOX.e).geocode(vars[k].q);
+    calls++;
+    if (res.status === 'OVER_QUERY_LIMIT') { const e = new Error('geocode quota'); e.quota = true; e.calls = calls; throw e; }
+    if (res.status !== 'OK' && res.status !== 'ZERO_RESULTS') { const e = new Error('geocoder ' + res.status); e.calls = calls; throw e; }
+    const r = res.results && res.results[0];
+    if (!r || !r.geometry || r.geometry.location_type === 'APPROXIMATE') continue; // a whole street or district is too vague to place a sign
+    const lat = r.geometry.location.lat, lng = r.geometry.location.lng;
+    if (!(lat > GEO_BOX.s && lat < GEO_BOX.n && lng > GEO_BOX.w && lng < GEO_BOX.e)) continue;
+    let loc = '';
+    (r.address_components || []).forEach(function (c) { if (!loc && c.types && c.types.indexOf('locality') >= 0) loc = c.long_name; });
+    return {ok: true, lat: lat, lng: lng, locality: loc, calls: calls};
+  }
+  return {ok: false, calls: calls};
+}
+
+function geoStep_(ss, onsiteAddrs) {
+  const sh = ss.getSheetByName(GEO_TAB);
+  if (!sh) return null; // optional: without the tab there is simply no map
+  const t0 = clockMs();
+  const day = Utilities.formatDate(nowFn(), TZ, 'yyyy-MM-dd');
+  let vals = sh.getLastRow() ? sh.getDataRange().getValues() : [];
+  if (!vals.length) { sh.getRange(1, 1, 1, GEO_HEAD.length).setValues([GEO_HEAD]); vals = [GEO_HEAD]; }
+  const known = new Map();
+  let callsToday = 0;
+  for (let i = 1; i < vals.length; i++) {
+    const r = vals[i], key = String(r[0] || '');
+    if (key) known.set(key, {lat: parseFloat(r[2]), lng: parseFloat(r[3]), loc: String(r[4] || ''), status: String(r[5] || '')});
+    if (String(r[7] || '').slice(0, 10) === day) callsToday += Number(r[6]) || 0;
+  }
+  const want = new Map();
+  onsiteAddrs.forEach(function (a) { const k = geoKey_(a); if (k && !want.has(k)) want.set(k, String(a)); });
+  const fresh = [];
+  let stop = '';
+  const pend = [];
+  want.forEach(function (a, k) { if (!known.has(k)) pend.push([k, a]); });
+  for (let n = 0; n < pend.length; n++) {
+    if (callsToday >= GEO_DAILY_CALLS) { stop = 'daily limit'; break; }
+    if (clockMs() - t0 > GEO_BUDGET_MS) break;
+    const k = pend[n][0], a = pend[n][1];
+    let g;
+    try { g = geocodeOne_(a); }
+    catch (e) { callsToday += e.calls || 0; stop = e.quota ? 'quota' : String(e.message || e); break; }
+    callsToday += g.calls;
+    const when = Utilities.formatDate(nowFn(), TZ, 'yyyy-MM-dd HH:mm');
+    const row = g.ok ? [k, a, g.lat, g.lng, g.locality, 'ok', g.calls, when] : [k, a, '', '', '', 'none', g.calls, when];
+    fresh.push(row);
+    known.set(k, {lat: g.ok ? g.lat : NaN, lng: g.ok ? g.lng : NaN, loc: g.locality || '', status: row[5]});
+  }
+  if (fresh.length) {
+    const first = sh.getLastRow() + 1;
+    sh.getRange(first, 1, fresh.length, GEO_HEAD.length).setNumberFormat('@'); // addresses typed text; dates stay text
+    sh.getRange(first, 1, fresh.length, GEO_HEAD.length).setValues(fresh);
+  }
+  const area = AREAS.map(function () { return 0; });
+  let other = 0, unplaced = 0, located = 0, waiting = 0;
+  onsiteAddrs.forEach(function (a) {
+    const g = known.get(geoKey_(a));
+    if (!g) { waiting++; return; }
+    if (!isFinite(g.lat) || !isFinite(g.lng) || g.status === 'none') { unplaced++; return; }
+    located++;
+    const loc = g.loc.toLowerCase();
+    const idx = areaOf(g.lat, g.lng);
+    if ((loc && loc !== 'winnipeg') || idx < 0) other++; else area[idx]++;
+  });
+  return {area: area, other: other, located: located, unplaced: unplaced, pending: waiting, callsToday: callsToday, stop: stop};
 }
 
 function tab_(ss, name) {
@@ -138,6 +217,14 @@ function runRefresh_() {
   }
   const today = todayUtc_();
   const res = analyze_(rows, today);
+  let geo = null;
+  try { geo = geoStep_(ss, res.onsiteAddrs); } catch (e) { console.log('map step failed: ' + e); } // the map must never stop the dashboard
+  if (geo) {
+    const addG = function (k, key, v) { res.table.push([k, key, v, '', '', '', '']); };
+    AREAS.forEach(function (a, i) { addG('area', a.id, geo.area[i]); });
+    addG('area', 'other', geo.other); addG('geo', 'located', geo.located); addG('geo', 'unplaced', geo.unplaced);
+    addG('geo', 'pending', geo.pending); addG('geo', 'calls_today', geo.callsToday);
+  }
   // ACTIVE = queue + on site + the last RECENT_DAYS days of requests (the history stays in Infinity List)
   const act = [values[0].concat(['status', 'days'])];
   rows.forEach(function (r, i) {
@@ -158,7 +245,7 @@ function runRefresh_() {
   const lastDay = last > 1 ? String(snap.getRange(last, 1).getDisplayValue()) : '';
   const row = lastDay === line[0] ? last : Math.max(last, 1) + 1;
   snap.getRange(row, 1, 1, line.length).setValues([line]);
-  return {rows: rows.length, active: act.length - 1, signs: nSigns, onsite: k.onsite, queue: k.queue};
+  return {rows: rows.length, active: act.length - 1, signs: nSigns, onsite: k.onsite, queue: k.queue, map: geo ? {located: geo.located, unplaced: geo.unplaced, pending: geo.pending, stop: geo.stop} : null};
 }
 
 // Entry point (run from the editor or by the trigger). It never touches 'Infinity List'.
