@@ -286,12 +286,9 @@ export function renderDashboard(session, cache, stats, nowMs) {
     mapCard = '<section class="card"><h3>Signs on site by area</h3><p class="sub">Not set up yet. In the Sheet, create an empty tab named <b>GEO</b>, then run <b>wrsRefreshDashboard</b> once in Apps Script and accept the new Maps permission. The map fills in over a few days.</p></section>';
   } else {
     const counts = AREA_IDS.map(id => d.areas[id] || 0), placed = counts.reduce((a, b) => a + b, 0) + d.areaOther, top = Math.max(0, ...counts);
-    const g = d.geo, total = (g.located || 0) + (g.unplaced || 0) + (g.pending || 0);
     const rows = counts.map((n, i) => ({i, n})).sort((a, b) => b.n - a.n).map(r => '<div class="ar"><i style="background:' + shade(r.n, top) + '"></i><span>' + esc(AREA_NAMES[r.i]) + '</span><b>' + fmt(r.n) + '</b><em>' + share(r.n, placed) + '%</em></div>').join('')
       + '<div class="ar sur"><i style="background:' + OUTSIDE_FILL + '"></i><span>Outside the city<small>Headingley, East and West St. Paul, Oakbank, Lorette and other towns</small></span><b>' + fmt(d.areaOther) + '</b><em>' + share(d.areaOther, placed) + '%</em></div>';
-    const notes = (g.pending ? '<div class="mapnote"><b>Mapping in progress.</b> ' + fmt(g.located) + ' of ' + fmt(total) + ' signs located. Google allows about 1,000 address lookups a day, so the rest arrive over the next days.</div>' : '')
-      + (g.unplaced ? '<div class="mapnote">' + fmt(g.unplaced) + ' signs could not be placed (street not found or too vague). They are not counted in any area. You can fix an address by hand in the GEO tab.</div>' : '');
-    mapCard = '<section class="card mapc" aria-label="Signs on site by area"><h3>Signs on site by area</h3><p class="sub">Winnipeg\'s twelve community areas. Darker blue means more signs; the percent is of the signs located so far.</p><div class="mapi"><div class="mapw">' + areaMap(counts, d.areaOther) + '</div><div class="mapt"><div class="arl">' + rows + '</div>' + notes + '</div></div></section>';
+    mapCard = '<section class="card mapc" aria-label="Signs on site by area"><h3>Signs on site by area</h3><p class="sub">Winnipeg\'s twelve community areas. Darker blue means more signs; the percent is of the signs located so far.</p><div class="mapi"><div class="mapw">' + areaMap(counts, d.areaOther) + '</div><div class="mapt"><div class="arl">' + rows + '</div></div></div></section>';
   }
 
   // Age of the signs by service: one 100% bar per service, same five colours as the donut.
