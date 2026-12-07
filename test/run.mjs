@@ -512,7 +512,7 @@ await t('dashboard layout: map and charts share the top row; service card shows 
   const old = await (await call(e, '/admin', {cookie: adm})).text(); assert.ok(!/How old, by service/.test(old)); assert.match(old, /Signs on site by service/);
 });
 
-await t('dashboard: six equal KPI cards (clock first, maintenance last and small), the clock script runs, service chart uses columns, map notices sit below the list', async () => {
+await t('dashboard: six equal KPI cards (clock first, maintenance last and small), the clock script runs, service chart uses columns, the map card has no progress notices', async () => {
   globalThis.__snap = SNAP; globalThis.__dashFail = false;
   const {e, adm, ali, kv} = await adminSetup();
   globalThis.__dash = DASH.concat([['area', 'W01', '10'], ['area', 'other', '2'], ['geo', 'located', '12'], ['geo', 'unplaced', '3'], ['geo', 'pending', '5']]); kv._m.delete('dash_v1');
@@ -536,7 +536,7 @@ await t('dashboard: six equal KPI cards (clock first, maintenance last and small
   const svc = m.slice(m.indexOf('Requests by service'), m.indexOf('How long signs have been on site'));
   assert.match(svc, /<svg class="chart"[^>]*aria-label="requests by service, last 30 days"/); assert.ok(!/class="sbr"/.test(svc)); assert.match(svc, /id="cg0"/);
   const mc = m.slice(m.indexOf('class="card mapc"'));
-  assert.ok(mc.indexOf('class="arl"') < mc.indexOf('Mapping in progress') && mc.indexOf('class="arl"') < mc.indexOf('could not be placed'));
+  assert.ok(mc.includes('class="arl"') && !/Mapping in progress|could not be placed/.test(mc));
 });
 
 await t('dashboard map: set-up hint without GEO data; with data it draws the 12 areas with counts, percentages, progress and unplaced notes', async () => {
@@ -556,10 +556,9 @@ await t('dashboard map: set-up hint without GEO data; with data it draws the 12 
   assert.match(svg, /Outside the city<\/text><text[^>]*>300<\/text>/); assert.match(svg, /Darker blue means more signs/);
   assert.match(b, /Outside the city<small>/); assert.ok(!/Surroundings/.test(b)); assert.match(b, /<em>14%<\/em>/);          // list keeps count and percent
  assert.match(b, /<b>300<\/b><em>4%<\/em>/);
-  assert.match(b, /Mapping in progress\.<\/b> 8,100 of 9,160 signs located/); assert.match(b, /60 signs could not be placed/);
+  assert.ok(!/Mapping in progress/.test(b) && !/could not be placed/.test(b), 'no progress or unplaced notices on the card');
   const t = await (await call(e, '/admin', {cookie: adm})).text(); assert.equal(t, b);
   globalThis.__dash = withGeo.map(r => (r[0] === 'geo' && r[1] === 'pending') ? ['geo', 'pending', '0'] : r); kv._m.delete('dash_v1');
-  const done = await (await call(e, '/admin', {cookie: adm})).text(); assert.ok(!/Mapping in progress/.test(done));
 });
 
 await t('admin lands on the dashboard: login, and the realtor pages, all go to /admin', async () => {
