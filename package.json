@@ -6,7 +6,8 @@
   "scripts": {
     "build": "esbuild src/index.js --bundle --format=esm --target=es2022 --legal-comments=none --banner:js=\"// GENERATED FILE - do not edit. Edit the files in src/ and run: npm run build\" --outfile=worker.js",
     "lint": "eslint src",
-    "test": "node --no-warnings test/run.mjs"
+    "test": "node --no-warnings test/run.mjs && node --no-warnings test/apps-script.mjs",
+    "build:script": "node apps-script/build.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

@@ -27,6 +27,13 @@ worker.js           GENERADO por `npm run build`; es lo que se pega en Cloudflar
 **Flujo de trabajo:** editar `src/` → `npm run lint` → `npm run build` → `npm test` → pegar `worker.js` en Cloudflare (Edit code → Deploy).
 `worker.js` se guarda en el repo para que siempre haya una copia lista para desplegar; no se edita a mano.
 
+## Apps Script del dashboard (`apps-script/`)
+
+Un script dentro del Google Sheet (no del Worker) lee `Infinity List` cada 10 minutos y escribe **solo** tres pestañas nuevas:
+`ACTIVE` (cola + On Site + últimos 90 días), `DASHBOARD` (números ya calculados, ~90 filas) y `SNAPSHOTS` (una fila por día, para tendencias).
+`apps-script/Code.gs` es **generado** (`npm run build:script`) y copia las reglas de estado de `src/shared/status.js`, así el Sheet y el portal nunca discrepan.
+Pruebas: `test/apps-script.mjs` (con una hoja de ejemplo; los datos reales nunca se guardan en el repo).
+
 ## Cómo funciona
 
 ```
