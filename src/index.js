@@ -114,7 +114,7 @@ export default {
           audit(DB, ctx, user, 'login', '');
         }
         const val = await createSession(user.username, env.SESSION_SECRET, DB ? user.session_version : 0);
-        return new Response('', {status:302, headers:{Location:'/', 'Set-Cookie': sessionCookie(val, SESSION_TTL)}});
+        return new Response('', {status:302, headers:{Location: DB && user.role === 'admin' ? '/admin' : '/', 'Set-Cookie': sessionCookie(val, SESSION_TTL)}});
       }
 
       let current = null;
@@ -152,6 +152,8 @@ export default {
         return new Response('', {status: 302, headers: {Location: '/set-password'}});
       }
       if (url.pathname === '/set-password') return new Response('', {status: 302, headers: {Location: '/'}});
+      // The admin has no signs of their own: the dashboard is their home.
+      if (DB && session.role === 'admin' && ['/', '/queue', '/onsite', '/history', '/request'].includes(url.pathname)) return new Response('', {status: 302, headers: {Location: '/admin'}});
 
       // ── AGENT DATA ──
       const agentKey    = (session.agent_match||'').trim().toLowerCase();
