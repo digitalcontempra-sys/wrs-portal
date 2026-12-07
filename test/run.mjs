@@ -506,6 +506,10 @@ await t('admin lands on the dashboard: login, and the realtor pages, all go to /
   assert.equal((await call(e, '/', {cookie: ali})).status, 200);
   const prof = await (await call(e, '/profile', {cookie: adm})).text();
   assert.match(prof, /title="Dashboard"/); assert.ok(!/title="Home"><svg/.test(prof));
+  assert.match(prof, /class="adm"/); assert.match(prof, /<nav class="side"/); assert.match(prof, /aria-current="page"/);
+  assert.match(prof, /<form method="POST" action="\/profile">/);
+  const aliProf = await (await call(e, '/profile', {cookie: ali})).text();
+  assert.ok(!/class="adm"/.test(aliProf));
 });
 
 const mkSigns = rows => {

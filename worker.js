@@ -2397,6 +2397,10 @@ var index_default = {
         const succ = ok ? '<div class="notice ok" role="status">' + icon("check") + "<span>Profile saved.</span></div>" : "";
         const err = errMsgs[errCode] ? '<div class="notice err" role="alert">' + icon("alert") + "<span>" + esc(errMsgs[errCode]) + "</span></div>" : "";
         const body = '<div class="panel">' + succ + err + '<h2>My profile</h2><div class="sub">Signed in as <b>' + esc(session.username) + '</b></div><form method="POST" action="/profile"><label for="off">Office</label><input id="off" type="text" name="office" value="' + esc(session.office) + '" maxlength="100" /><label for="cp">Current password</label><input id="cp" type="password" name="current_password" autocomplete="current-password" /><label for="np">New password <span class="opt">(leave blank to keep the current one)</span></label><input id="np" type="password" name="new_password" autocomplete="new-password" /><label for="cf">Confirm new password</label><input id="cf" type="password" name="confirm_password" autocomplete="new-password" /><button class="btn block dark" type="submit">Save changes</button></form></div>';
+        if (DB && session.role === "admin") {
+          const nn = (await DB.prepare("SELECT COUNT(*) AS n FROM maintenance_requests WHERE status = 'new'").bind().first()).n;
+          return html(adminShell(session, "profile", body.replace('<div class="panel">', '<div class="panel" style="max-width:560px">'), nn));
+        }
         return html(pageShell(session, "profile", ...counts, body));
       }
       return new Response("Not found", { status: 404 });
