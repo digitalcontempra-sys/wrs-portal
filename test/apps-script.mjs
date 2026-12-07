@@ -139,4 +139,18 @@ t('map: without a GEO tab nothing about the map is written and the refresh still
   assert.equal(out.map, null); assert.ok(!s.tabs.get('DASHBOARD').data.some(r => r[0] === 'area'));
 });
 
+t('apps script: a Remove closes the install even when the address is typed differently (unit prefix, suffix, spelling)', () => {
+  const data = [HDR,
+    R('Nov 26, 2025', 'NOV 27-HG', '2-393 Wellington', 'For Sale', 'Addison Herosian', 'REAL'),
+    R('Apr 16, 2026', 'APR 17-RP', '2-393 Wellington Cres', 'Remove', 'Addison Herosian', 'REAL'),
+    R('Mar 7, 2026', 'MAR 8-RP', '465 Prichard Ave', 'For Sale', 'Lila Adhikari', 'RLP'),
+    R('Mar 26, 2026', 'MAR 27-RP', '465 Pritchard', 'Remove', 'Lila Adhikari', 'RLP'),
+    R('Mar 7, 2026', 'MAR 8-RP', '3-393 Wellington', 'For Sale', 'Addison Herosian', 'REAL'),
+    R('Mar 10, 2026', 'MAR 11-RP', '9 Other St', 'For Sale', 'Cy Doe', 'RLP'),
+  ];
+  const s = runScript(data); s.run();
+  const k = kv(s.tabs.get('DASHBOARD'));
+  assert.equal(k.onsite_total, 2); // 3-393 Wellington (other unit) and 9 Other St are still up
+});
+
 console.log(`\n${passed} apps script tests passed`);

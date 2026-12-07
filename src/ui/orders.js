@@ -2,7 +2,7 @@ import { SVC_COLORS } from '../config.js';
 import { jsonForScript } from '../shared/security.js';
 import { ICONS, SVC_ICONS, icon } from './icons.js';
 
-// Shared by Active and History: toolbar + grid of order cards (rendered in the browser).
+// Shared by Active (signs on site) and History: toolbar + grid of order cards (rendered in the browser).
 export function ordersBody(rows, kind) {
   return '<div class="toolbar">'
     + '<label class="search" for="fSearch" style="margin:0">' + icon('search')
@@ -58,7 +58,7 @@ function empty(searching){
   if(searching)return '<div class="empty">'+ic("search")+'<h3>No orders match</h3><p>Try a different address or clear the filters.</p><button class="btn dark" type="button" id="clr">Clear filters</button></div>';
   if(KIND==="queue")return '<div class="empty">'+ic("clock")+'<h3>Nothing in the queue</h3><p>New requests wait here until they are installed.</p><a class="btn" href="/request">'+ic("plus")+'Service request</a></div>';
   if(KIND==="history")return '<div class="empty">'+ic("calendar")+'<h3>No completed orders yet</h3><p>Finished orders will appear here.</p></div>';
-  return '<div class="empty">'+ic("sign")+'<h3>No active signs</h3><p>Request a service and it will show up here.</p><a class="btn" href="/request">'+ic("plus")+'Service request</a></div>';
+  return '<div class="empty">'+ic("sign")+'<h3>No signs on site</h3><p>Signs show up here once they are installed. New requests wait in In Queue.</p><a class="btn" href="/request">'+ic("plus")+'Service request</a></div>';
 }
 function render(){
   var q=document.getElementById("fSearch").value.toLowerCase().trim();

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import worker from '../worker.js';
 import {signLine} from '../src/shared/signline.js';
+import {addrParts, buildRemoveIndex, getStatus, sameStreet} from '../src/shared/status.js';
 
 // ---- test fixtures --------------------------------------------------------
 const kp = await crypto.subtle.generateKey(
@@ -64,7 +65,7 @@ const USERS = [
   ['Xss', 'pw9999', 'alice smith', '"><script>alert(1)</script>'],
 ];
 const ROWS = [
-  mkRow('Alice Smith', '<img src=x onerror=alert(1)>', 'For Sale', '', '</script><script>alert(7)</script>'),
+  mkRow('Alice Smith', '<img src=x onerror=alert(1)>', 'For Sale', 'DEC 1-HG', '</script><script>alert(7)</script>'),
   mkRow('Bob Jones', '999 Secret Ave', 'For Sale', '', 'bob private note'),
 ];
 
@@ -633,7 +634,7 @@ await t('cache as text: cold and warm visits show the same rows; another agent m
   const {kv} = setup({users: [], rows}); const DB = makeDB(); addUser(DB, 'Alice', 'longpass1', {am: 'alice smith'});
   const e = dEnv(kv, DB);
   const ck = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}}));
-  const pick = async () => { const h = await (await call(e, '/', {cookie: ck})).text(); return ['1 Own St', '3 Team St', '4 Upper St', '2 Bob St', 'alice smith Ave'].map(a => h.includes(a)); };
+  const pick = async () => { const h = (await (await call(e, '/', {cookie: ck})).text()) + (await (await call(e, '/queue', {cookie: ck})).text()); return ['1 Own St', '3 Team St', '4 Upper St', '2 Bob St', 'alice smith Ave'].map(a => h.includes(a)); };
   const cold = await pick(); assert.ok(kv._m.has('sheet_v2')); assert.ok(!kv._m.has('sheet_data'));
   const warm = await pick();
   assert.deepEqual(cold, warm); assert.deepEqual(warm, [true, true, true, false, false]); // own rows (any case, team name) yes; Bob's note and Carol's street no
@@ -720,7 +721,7 @@ await t('files: realtor cards show an "Attached files" link when column O has on
   rows[0][14] = 'https://wrs.test/f/' + tok; rows[1][14] = 'javascript:alert(1)';
   const {kv} = setup({users: [], rows}); const DB = makeDB(); addUser(DB, 'Alice', 'longpass1', {am: 'alice smith'});
   const e = dEnv(kv, DB); const ck = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}}));
-  const h = await (await call(e, '/', {cookie: ck})).text();
+  const h = await (await call(e, '/queue', {cookie: ck})).text();
   assert.ok(h.includes('"files":"https://wrs.test/f/' + tok + '"') || h.includes(tok)); assert.match(h, /Attached files/); assert.ok(!/href="javascript/.test(h));
 });
 
@@ -735,6 +736,56 @@ await t('files: maintenance requests keep their files; the admin inbox links to 
   assert.equal(bad.status, 400); assert.match(await bad.text(), /Only photos/); assert.equal(DB._d.prepare('select count(*) n from maintenance_requests').get().n, 1);
   const none = await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {message: 'no files'}}); assert.equal(none.status, 302);
   assert.equal(DB._d.prepare("select files f from maintenance_requests where message='no files'").get().f, '');
+});
+
+// ---- status: matching a Remove to the install it closes ------------------------
+const mk = (service, address, agent, date, driver) => ({service, address, agent, date, 'driver date': driver});
+const statusOf = (install, ...removes) => getStatus(install, buildRemoveIndex([install, ...removes]));
+
+await t('status: address parts read unit-building numbers, slashes, "St Anne" and leave other texts alone', () => {
+  assert.deepEqual(addrParts('2-393 Wellington Cres'), {num: '393', unit: '2', street: 'wellington'});
+  assert.deepEqual(addrParts('393 Wellington'), {num: '393', unit: '', street: 'wellington'});
+  assert.deepEqual(addrParts('1000-555 Main St'), {num: '555', unit: '1000', street: 'main'});
+  assert.equal(addrParts('181/183 Fort St').num, '181');
+  assert.equal(addrParts('12 St Anne Rd').street, 'st anne');
+  assert.equal(addrParts('Dunning & Hwy 59').num, '');
+});
+
+await t('status: a Remove closes the install at "2-393 Wellington" even when it was typed "2-393 Wellington Cres"', () => {
+  const fs = mk('For Sale', '2-393 Wellington', 'Addison Herosian', 'Nov 26, 2025', 'NOV 27-HG');
+  assert.equal(statusOf(fs), 'onsite');
+  assert.equal(statusOf(fs, mk('Remove', '2-393 Wellington Cres', 'Addison Herosian', 'Apr 16, 2026', 'APR 17-RP')), 'completed');
+  assert.equal(statusOf(fs, mk('Remove', '393 Wellington', 'Addison Herosian', 'Apr 16, 2026', 'APR 17-RP')), 'completed'); // one side has no unit
+});
+
+await t('status: the match stays strict where it matters (other unit, other street, other agent, earlier Remove, not done yet, on hold)', () => {
+  const fs = mk('For Sale', '2-393 Wellington', 'Addison Herosian', 'Nov 26, 2025', 'NOV 27-HG');
+  const rm = (o = {}) => ({...mk('Remove', '2-393 Wellington Cres', 'Addison Herosian', 'Apr 16, 2026', 'APR 17-RP'), ...o});
+  assert.equal(statusOf(fs, rm({address: '3-393 Wellington'})), 'onsite');       // another unit in the building
+  assert.equal(statusOf(fs, rm({address: '2-393 Portage Ave'})), 'onsite');      // another street
+  assert.equal(statusOf(fs, rm({address: '2-394 Wellington'})), 'onsite');       // another number
+  assert.equal(statusOf(fs, rm({agent: 'Someone Else'})), 'onsite');
+  assert.equal(statusOf(fs, rm({date: 'Nov 1, 2025'})), 'onsite');               // Remove asked before the install
+  assert.equal(statusOf(fs, rm({'driver date': ''})), 'onsite');                 // still in the queue
+  assert.equal(statusOf(fs, rm({'driver date': 'HOLD'})), 'onsite');
+});
+
+await t('status: small spelling differences in the street still match (checked against real Sheet pairs)', () => {
+  for (const [a, b] of [['Prichard', 'Pritchard'], ['Goldenboy', 'Golden'], ['Berryhill', 'Berry'], ['Catherdal', 'Cathedral'], ['Ingersol', 'Ingersoll'], ['Kilarney', 'Killarney'], ['Niagara', 'Niagra'], ['Hazeldall', 'Hazeldell']])
+    assert.ok(sameStreet(a.toLowerCase(), b.toLowerCase()), a + ' / ' + b);
+  for (const [a, b] of [['wellington', 'portage'], ['main', 'mair'], ['elm', 'elk'], ['henderson', 'hargrave']]) assert.ok(!sameStreet(a, b), a + ' / ' + b);
+  const fs = mk('For Rent', '66 Goldenboy Lane', 'Jagraj Singh', 'Sep 21, 2026', 'SEP 22-AB');
+  assert.equal(statusOf(fs, mk('Remove', '66 Golden Boy Lane', 'Jagraj Singh', 'Oct 23, 2026', 'OCT 24-AB')), 'completed');
+});
+
+await t('Active shows only what is on site; In Queue shows what waits; the Active count excludes the queue', async () => {
+  const rows = [mkRow('alice smith', '11 Onsite St', 'For Sale', 'DEC 2-HG', ''), mkRow('alice smith', '22 Waiting Ave', 'For Sale', '', '')];
+  const {kv} = setup({users: USERS, rows});
+  const a = await (await call(envOf(kv), '/', {cookie: aliceCookie})).text();
+  assert.ok(a.includes('11 Onsite St')); assert.ok(!a.includes('22 Waiting Ave'));
+  assert.match(a, /Active<span class="ct">1<\/span>/); assert.match(a, /In Queue<span class="ct">1<\/span>/);
+  const q = await (await call(envOf(kv), '/queue', {cookie: aliceCookie})).text();
+  assert.ok(q.includes('22 Waiting Ave')); assert.ok(!q.includes('11 Onsite St'));
 });
 
 console.log(`\n${passed} tests passed`);

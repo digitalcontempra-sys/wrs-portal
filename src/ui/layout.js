@@ -38,7 +38,7 @@ export function navHTML(page, q, o, h, maint) {
     '<a href="' + href + '"' + (page === key ? ' class="on" aria-current="page"' : '') + '>' + icon(ic) + label
     + (count === null ? '' : '<span class="ct">' + count + '</span>') + '</a>';
   return '<div class="navrow"><nav class="seg" aria-label="Sections">'
-    + t('/', 'active', 'Active', 'layers', q + o)
+    + t('/', 'active', 'Active', 'layers', o)
     + t('/queue', 'queue', 'In Queue', 'clock', q)
     + t('/onsite', 'onsite', 'On Site', 'map', o)
     + t('/history', 'history', 'History', 'calendar', h)
