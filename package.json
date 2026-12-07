@@ -1,0 +1,16 @@
+{
+  "name": "wrs-portal",
+  "private": true,
+  "type": "module",
+  "description": "Where Realtors Shop portal: one Cloudflare Worker over a Google Sheet + D1.",
+  "scripts": {
+    "build": "esbuild src/index.js --bundle --format=esm --target=es2022 --legal-comments=none --banner:js=\"// GENERATED FILE - do not edit. Edit the files in src/ and run: npm run build\" --outfile=worker.js",
+    "lint": "eslint src",
+    "test": "node --no-warnings test/run.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "eslint": "^9.0.0",
+    "globals": "^15.0.0"
+  }
+}
