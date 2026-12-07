@@ -323,6 +323,34 @@ function renderSetPassword(session, error, minLen) {
   return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Where Realtors Shop Portal</title><style>' + BASE_CSS + '</style></head><body><div class="login"><div class="panel"><img src="data:image/png;base64,' + LOGO_B64 + '" alt="Estate Signs"><h1>Choose your password</h1><div class="sub">Welcome, <b>' + esc(session.username) + "</b>. Set a new password to continue.</div>" + (error ? '<div class="notice err" role="alert">' + icon("alert") + "<span>" + esc(error) + "</span></div>" : "") + '<form method="POST" action="/set-password"><label for="np">New password <span class="opt">(at least ' + minLen + ' characters)</span></label><input id="np" type="password" name="new_password" autocomplete="new-password" required minlength="' + minLen + '" /><label for="cf">Confirm new password</label><input id="cf" type="password" name="confirm_password" autocomplete="new-password" required /><label for="em">Email <span class="opt">(optional, only so we can reach you)</span></label><input id="em" type="email" name="email" autocomplete="email" maxlength="100" /><button class="btn block" type="submit">Save and continue</button></form><p style="margin-top:14px;font-size:13px"><a href="/logout" style="color:var(--quiet)">Sign out</a></p></div></div></body></html>';
 }
 
+// src/admin/shell.js
+var SHELL_CSS = `
+body.adm{background:#D9EEEE}
+.frame{display:flex;min-height:100vh}
+.side{position:sticky;top:0;align-self:flex-start;height:100vh;width:76px;flex:none;background:#12A596;display:flex;flex-direction:column;align-items:center;padding:18px 0;gap:6px;border-radius:0 26px 26px 0}
+.side .slogo{width:46px;height:46px;border-radius:50%;background:#fff;display:grid;place-items:center;margin-bottom:18px;overflow:hidden}
+.side .slogo img{width:34px;height:34px;object-fit:contain}
+.side a{position:relative;width:48px;height:48px;border-radius:15px;display:grid;place-items:center;color:#D5F3EF}
+.side a svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.side a:hover{background:rgba(255,255,255,.16);color:#fff}
+.side a.on{background:#fff;color:#0E8479;box-shadow:0 4px 12px rgba(0,60,55,.25)}
+.side a:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.side .sp{flex:1}
+.side .bd{position:absolute;top:2px;right:0;min-width:19px;height:19px;border-radius:999px;background:#E8A317;color:#2b1d00;font-size:11px;font-weight:700;display:grid;place-items:center;padding:0 5px}
+.main{flex:1;min-width:0;padding:22px clamp(14px,3vw,34px) 40px}
+.main .panel{box-shadow:0 2px 14px rgba(20,90,90,.08);border:0}
+@media(max-width:760px){
+.frame{flex-direction:column-reverse}
+.side{position:fixed;bottom:0;left:0;right:0;top:auto;width:auto;height:64px;flex-direction:row;justify-content:space-around;padding:6px 8px;border-radius:20px 20px 0 0;z-index:30}
+.side .slogo,.side .sp{display:none}
+.main{padding-bottom:88px}
+}
+`;
+function adminShell(session, active, body, newCount) {
+  const it = (href, key, label, ic, badge) => '<a href="' + href + '" title="' + label + '" aria-label="' + label + '"' + (active === key ? ' class="on" aria-current="page"' : "") + ">" + icon(ic) + (badge ? '<span class="bd" aria-hidden="true">' + badge + "</span>" : "") + "</a>";
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Admin - Where Realtors Shop</title><style>' + BASE_CSS + ADMIN_CSS + SHELL_CSS + '</style></head><body class="adm"><div class="frame"><nav class="side" aria-label="Admin"><div class="slogo"><img src="data:image/png;base64,' + LOGO_B64 + '" alt="Estate Signs"></div>' + it("/admin", "dash", "Dashboard", "layers") + it("/admin/users", "users", "Users", "user") + it("/admin/maintenance", "maint", "Maintenance requests", "wrench", newCount || 0) + '<div class="sp"></div>' + it("/profile", "profile", "My profile (" + esc(session.username) + ")", "key") + it("/logout", "out", "Sign out", "logout") + '</nav><main class="main">' + body + "</main></div></body></html>";
+}
+
 // src/admin/views.js
 var TEMP_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 function tempPassword() {
@@ -362,9 +390,6 @@ var ADMIN_MSGS = {
   resolved: "Marked as resolved.",
   reopened: "Reopened."
 };
-function adminTabs(on, newCount) {
-  return '<nav class="atabs" aria-label="Admin sections"><a href="/admin"' + (on === "dash" ? ' class="on" aria-current="page"' : "") + '>Dashboard</a><a href="/admin/users"' + (on === "users" ? ' class="on" aria-current="page"' : "") + '>Users</a><a href="/admin/maintenance"' + (on === "maint" ? ' class="on" aria-current="page"' : "") + ">Maintenance" + (newCount ? " (" + newCount + ")" : "") + "</a></nav>";
-}
 var noteHTML = (kind, text) => text ? '<div class="notice ' + kind + '" role="' + (kind === "err" ? "alert" : "status") + '">' + icon(kind === "err" ? "alert" : "check") + "<span>" + esc(text) + "</span></div>" : "";
 function userStatusChip(u) {
   if (!u.active) return '<span class="chip off">Inactive</span>';
@@ -377,22 +402,22 @@ function renderAdminUsers(session, users, aliasMap, q, newCount, note, err, form
     const al = aliasMap.get(u.id) || [];
     return '<tr><td><a href="/admin/users/' + u.id + '"><b>' + esc(u.username) + "</b></a>" + (u.role === "admin" ? ' <span class="chip blue">Admin</span>' : "") + "</td><td>" + esc(u.office) + "</td><td>" + (u.agent_match ? esc(u.agent_match) : '<span class="muted">none</span>') + (al.length ? '<div class="muted">+ ' + al.map(esc).join(", ") + "</div>" : "") + "</td><td>" + userStatusChip(u) + (u.portal_activo ? ' <span class="chip">Portal on</span>' : "") + "</td><td>" + fmtStamp(u.last_login_at) + "</td><td>" + (u.login_count || 0) + '</td><td><a class="btn ghost sm" href="/admin/users/' + u.id + '">Edit</a></td></tr>';
   }).join("") || '<tr><td colspan="7" class="muted">No users match.</td></tr>';
-  const body = '<div class="panel wide">' + adminTabs("users", newCount) + noteHTML("ok", note) + noteHTML("err", err) + '<h2>Users</h2><div class="sub">' + users.length + ' shown. Realtors sign in with the name below.</div><details class="newu panel" style="max-width:none;box-shadow:none;border:1px solid var(--line);margin:0 0 18px"' + (err && form.username !== void 0 ? " open" : "") + '><summary>New user</summary><form method="POST" action="/admin/users/create"><div class="grid2"><div><label for="nu">Sign-in name</label><input id="nu" name="username" maxlength="60" required value="' + esc(form.username || "") + '"></div><div><label for="no">Office</label><input id="no" name="office" maxlength="100" value="' + esc(form.office || "") + '"></div><div><label for="na">Name in the Sheet <span class="opt">(Agent column)</span></label><input id="na" name="agent_match" maxlength="100" value="' + esc(form.agent_match || "") + '"></div><div><label for="nl">Other names in the Sheet <span class="opt">(one per line)</span></label><textarea id="nl" name="aliases" rows="2" maxlength="600">' + esc(form.aliases || "") + '</textarea></div></div><label class="chk"><input type="checkbox" name="portal_activo" value="1"' + (form.portal_activo ? " checked" : "") + '> Portal enabled for this realtor</label><button class="btn" type="submit">Create user and show temporary password</button></form></details><form class="searchrow" method="GET" action="/admin/users"><input type="search" name="q" placeholder="Search name, office or Sheet name" value="' + esc(q) + '" aria-label="Search users"><button class="btn dark" type="submit">Search</button></form><div class="tblwrap"><table class="tbl"><thead><tr><th>Name</th><th>Office</th><th>Sheet name</th><th>Status</th><th>Last access</th><th>Logins</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
-  return pageShell(session, "admin", 0, 0, 0, body);
+  const body = '<div class="panel wide">' + noteHTML("ok", note) + noteHTML("err", err) + '<h2>Users</h2><div class="sub">' + users.length + ' shown. Realtors sign in with the name below.</div><details class="newu panel" style="max-width:none;box-shadow:none;border:1px solid var(--line);margin:0 0 18px"' + (err && form.username !== void 0 ? " open" : "") + '><summary>New user</summary><form method="POST" action="/admin/users/create"><div class="grid2"><div><label for="nu">Sign-in name</label><input id="nu" name="username" maxlength="60" required value="' + esc(form.username || "") + '"></div><div><label for="no">Office</label><input id="no" name="office" maxlength="100" value="' + esc(form.office || "") + '"></div><div><label for="na">Name in the Sheet <span class="opt">(Agent column)</span></label><input id="na" name="agent_match" maxlength="100" value="' + esc(form.agent_match || "") + '"></div><div><label for="nl">Other names in the Sheet <span class="opt">(one per line)</span></label><textarea id="nl" name="aliases" rows="2" maxlength="600">' + esc(form.aliases || "") + '</textarea></div></div><label class="chk"><input type="checkbox" name="portal_activo" value="1"' + (form.portal_activo ? " checked" : "") + '> Portal enabled for this realtor</label><button class="btn" type="submit">Create user and show temporary password</button></form></details><form class="searchrow" method="GET" action="/admin/users"><input type="search" name="q" placeholder="Search name, office or Sheet name" value="' + esc(q) + '" aria-label="Search users"><button class="btn dark" type="submit">Search</button></form><div class="tblwrap"><table class="tbl"><thead><tr><th>Name</th><th>Office</th><th>Sheet name</th><th>Status</th><th>Last access</th><th>Logins</th><th></th></tr></thead><tbody>' + rows + "</tbody></table></div></div>";
+  return adminShell(session, "users", body, newCount);
 }
 function renderAdminUserEdit(session, u, aliases, isSelf, newCount, note, err) {
   const body = '<div class="panel wide"><p style="margin-bottom:14px"><a href="/admin/users" style="color:var(--quiet)">&larr; All users</a></p>' + noteHTML("ok", note) + noteHTML("err", err) + "<h2>" + esc(u.username) + (u.role === "admin" ? ' <span class="chip blue">Admin</span>' : "") + '</h2><div class="sub">' + userStatusChip(u) + " &middot; created " + fmtStamp(u.created_at) + " &middot; last access " + fmtStamp(u.last_login_at) + " &middot; " + (u.login_count || 0) + ' sign-ins</div><form method="POST" action="/admin/users/' + u.id + '/edit"><div class="grid2"><div><label for="eo">Office</label><input id="eo" name="office" maxlength="100" value="' + esc(u.office) + '"></div><div><label for="ea">Name in the Sheet <span class="opt">(Agent column)</span></label><input id="ea" name="agent_match" maxlength="100" value="' + esc(u.agent_match) + '"></div></div><label for="el">Other names in the Sheet <span class="opt">(one per line)</span></label><textarea id="el" name="aliases" rows="3" maxlength="600">' + esc(aliases.join("\n")) + '</textarea><label class="chk"><input type="checkbox" name="portal_activo" value="1"' + (u.portal_activo ? " checked" : "") + '> Portal enabled for this realtor</label><button class="btn" type="submit">Save changes</button></form><hr style="border:0;border-top:1px solid var(--line);margin:24px 0">' + (isSelf ? '<p class="muted">This is your own account. Change your password from Profile; you cannot deactivate yourself.</p>' : '<div class="acts"><form class="inl" method="POST" action="/admin/users/' + u.id + `/reset" onsubmit="return confirm('Create a new temporary password? Their current password and open sessions stop working.')"><button class="btn ghost" type="submit">Reset password</button></form><form class="inl" method="POST" action="/admin/users/` + u.id + '/active"' + (u.active ? ` onsubmit="return confirm('Deactivate this user? They will not be able to sign in.')"` : "") + '><input type="hidden" name="to" value="' + (u.active ? "0" : "1") + '"><button class="btn ' + (u.active ? "danger" : "") + '" type="submit">' + (u.active ? "Deactivate" : "Reactivate") + "</button></form></div>") + "</div>";
-  return pageShell(session, "admin", 0, 0, 0, body);
+  return adminShell(session, "users", body, newCount);
 }
 function renderTempPassword(session, title, username, pw, newCount) {
   const body = '<div class="panel"><h2>' + esc(title) + '</h2><div class="sub">Temporary password for <b>' + esc(username) + '</b>. It is shown only once; copy it now and send it to them yourself.</div><div class="pw">' + esc(pw) + '</div><p class="muted" style="margin-bottom:18px">They will be asked to choose their own password the first time they sign in.</p><a class="btn block dark" href="/admin/users">Back to users</a></div>';
-  return pageShell(session, "admin", 0, 0, 0, body);
+  return adminShell(session, "users", body, newCount);
 }
 function renderMaintInbox(session, rows, filter, counts, note) {
   const f = (key, label) => '<a href="/admin/maintenance?s=' + key + '"' + (filter === key ? ' class="on"' : "") + ">" + label + "</a>";
   const items = rows.map((r) => '<div class="msg"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b>' + esc(r.username) + '</b> <span class="muted">' + fmtStamp(r.ts) + "</span></div>" + (r.status === "new" ? '<span class="chip warn">New</span>' : '<span class="chip ok">Resolved ' + fmtStamp(r.resolved_at) + "</span>") + "</div>" + (r.address ? '<div style="margin-top:6px"><span class="muted">Address:</span> ' + esc(r.address) + "</div>" : "") + '<div style="margin:6px 0 10px;white-space:pre-wrap">' + esc(r.message) + '</div><form method="POST" action="/admin/maintenance/' + r.id + "/" + (r.status === "new" ? "resolve" : "reopen") + '"><button class="btn ghost sm" type="submit">' + (r.status === "new" ? "Mark resolved" : "Reopen") + "</button></form></div>").join("") || '<div class="empty" style="box-shadow:none;padding:30px 0"><h3>Nothing here</h3><p>Maintenance requests from realtors will show up in this list.</p></div>';
-  const body = '<div class="panel wide">' + adminTabs("maint", counts.new) + noteHTML("ok", note) + '<h2>Maintenance requests</h2><div class="sub">Sent by realtors from their portal.</div><nav class="atabs">' + f("new", "New (" + counts.new + ")") + f("resolved", "Resolved (" + counts.resolved + ")") + f("all", "All") + "</nav>" + items + "</div>";
-  return pageShell(session, "admin", 0, 0, 0, body);
+  const body = '<div class="panel wide">' + noteHTML("ok", note) + '<h2>Maintenance requests</h2><div class="sub">Sent by realtors from their portal.</div><nav class="atabs">' + f("new", "New (" + counts.new + ")") + f("resolved", "Resolved (" + counts.resolved + ")") + f("all", "All") + "</nav>" + items + "</div>";
+  return adminShell(session, "maint", body, counts.new);
 }
 function renderMaintForm(session, ok, err, form) {
   form = form || {};
@@ -486,6 +511,71 @@ function parseRows(rows) {
   });
 }
 
+// src/admin/charts.js
+var COLORS = { indigo: "#5A55D6", teal: "#14A89A", amber: "#E8A317" };
+var AGE_RAMP = ["#D3D1F7", "#ABA8EE", "#837FE4", "#5A55D6", "#2F2A9A"];
+var f1 = (n) => Math.round(n * 10) / 10;
+var fmt = (n) => Number(n).toLocaleString("en-US");
+function sparkline(vals, color, w = 132, h = 38) {
+  if (!vals || vals.length < 2) return "";
+  const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1, p = 4;
+  const pts = vals.map((v, i) => [p + i * (w - 2 * p) / (vals.length - 1), h - p - (v - min) / span * (h - 2 * p)]);
+  const last = pts[pts.length - 1];
+  return '<svg class="spark" viewBox="0 0 ' + w + " " + h + '" aria-hidden="true"><polyline fill="none" stroke="' + color + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="' + pts.map((q) => f1(q[0]) + "," + f1(q[1])).join(" ") + '"/><circle cx="' + f1(last[0]) + '" cy="' + f1(last[1]) + '" r="4" fill="' + color + '" stroke="#fff" stroke-width="2"/></svg>';
+}
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const pow = Math.pow(10, Math.floor(Math.log10(v))), m = v / pow;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * pow;
+}
+function areaChart(items, color, unit) {
+  const W = 640, H = 330, L = 40, R = 28, T = 28, B = 30, n = items.length;
+  if (!n) return '<p class="muted">Nothing to show.</p>';
+  const top = niceMax(Math.max(...items.map((i) => i.n)));
+  const x = (i) => n === 1 ? (L + W - R) / 2 : L + i * (W - L - R) / (n - 1), y = (v) => T + (1 - v / top) * (H - T - B);
+  const pts = items.map((it, i) => [x(i), y(it.n)]);
+  let d = "M" + f1(pts[0][0]) + " " + f1(pts[0][1]);
+  for (let i = 1; i < n; i++) {
+    const mx = (pts[i - 1][0] + pts[i][0]) / 2;
+    d += " C" + f1(mx) + " " + f1(pts[i - 1][1]) + " " + f1(mx) + " " + f1(pts[i][1]) + " " + f1(pts[i][0]) + " " + f1(pts[i][1]);
+  }
+  const base = y(0);
+  const grid = [0, 1, 2, 3, 4].map((k) => {
+    const v = top * k / 4, yy = y(v);
+    return '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + f1(yy) + '" y2="' + f1(yy) + '" stroke="#E4EBEC" stroke-width="1"/><text x="' + (L - 8) + '" y="' + f1(yy + 4) + '" text-anchor="end" class="ax">' + fmt(v) + "</text>";
+  }).join("");
+  const maxI = items.reduce((b, it, i) => it.n > items[b].n ? i : b, 0), lastI = n - 1;
+  const marks = items.map((it, i) => {
+    const hot = i === lastI || i === maxI;
+    return '<g><circle cx="' + f1(pts[i][0]) + '" cy="' + f1(pts[i][1]) + '" r="' + (hot ? 5.5 : 4.5) + '" fill="' + (i === lastI ? color : "#fff") + '" stroke="' + color + '" stroke-width="2.5"/>' + (hot ? '<text x="' + f1(pts[i][0]) + '" y="' + f1(pts[i][1] - 12) + '" text-anchor="middle" class="vl">' + fmt(it.n) + "</text>" : "") + '<circle cx="' + f1(pts[i][0]) + '" cy="' + f1(pts[i][1]) + '" r="15" fill="transparent"><title>' + esc(it.label) + ": " + fmt(it.n) + " " + esc(unit) + "</title></circle></g>";
+  }).join("");
+  const xl = items.map((it, i) => n > 8 && i % 2 !== (n - 1) % 2 ? "" : '<text x="' + f1(pts[i][0]) + '" y="' + (H - 8) + '" text-anchor="middle" class="ax">' + esc(it.label) + "</text>").join("");
+  return '<svg class="chart" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + esc(unit) + ' per period">' + grid + '<path d="' + d + " L" + f1(pts[n - 1][0]) + " " + f1(base) + " L" + f1(pts[0][0]) + " " + f1(base) + ' Z" fill="' + color + '" fill-opacity=".10"/><path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2.6" stroke-linecap="round"/>' + marks + xl + "</svg>";
+}
+function donut(segs, size, thick, big, small) {
+  const total = segs.reduce((a, s) => a + s.n, 0), r = (size - thick) / 2, C = 2 * Math.PI * r, c = size / 2;
+  let off = 0, out = '<circle cx="' + c + '" cy="' + c + '" r="' + r + '" fill="none" stroke="#EEF3F3" stroke-width="' + thick + '"/>';
+  if (total > 0) for (const s of segs) {
+    if (s.n <= 0) continue;
+    const len = Math.max(0.5, s.n / total * C - 2);
+    out += '<circle cx="' + c + '" cy="' + c + '" r="' + r + '" fill="none" stroke="' + s.color + '" stroke-width="' + thick + '" stroke-dasharray="' + f1(len) + " " + f1(C - len) + '" stroke-dashoffset="' + f1(-off) + '" transform="rotate(-90 ' + c + " " + c + ')"><title>' + esc(s.label) + ": " + fmt(s.n) + "</title></circle>";
+    off += s.n / total * C;
+  }
+  return '<svg class="donut" viewBox="0 0 ' + size + " " + size + '" role="img" aria-label="' + esc(small) + '">' + out + '<text x="' + c + '" y="' + (c + 2) + '" text-anchor="middle" class="dbig">' + esc(big) + '</text><text x="' + c + '" y="' + (c + 20) + '" text-anchor="middle" class="dsm">' + esc(small) + "</text></svg>";
+}
+function ring(pct, color, size = 112, thick = 12) {
+  const p = Math.max(0, Math.min(100, pct)), r = (size - thick) / 2, C = 2 * Math.PI * r, c = size / 2;
+  return '<svg class="ring" viewBox="0 0 ' + size + " " + size + '" aria-hidden="true"><circle cx="' + c + '" cy="' + c + '" r="' + r + '" fill="none" stroke="#EEF3F3" stroke-width="' + thick + '"/>' + (p > 0 ? '<circle cx="' + c + '" cy="' + c + '" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="' + thick + '" stroke-linecap="round" stroke-dasharray="' + f1(Math.max(1, p / 100 * C)) + " " + f1(C) + '" transform="rotate(-90 ' + c + " " + c + ')"/>' : "") + '<text x="' + c + '" y="' + (c + 8) + '" text-anchor="middle" class="rbig">' + Math.round(p) + "%</text></svg>";
+}
+function hbars(items, color) {
+  const list = items.filter((i) => i.n > 0), max = Math.max(1, ...list.map((i) => i.n));
+  return list.map((i) => '<div class="hb"><span class="hl">' + esc(i.label) + '</span><span class="tr"><span class="fl" style="width:' + Math.max(2, Math.round(i.n / max * 100)) + "%;background:" + color + '"></span></span><span class="v">' + fmt(i.n) + "</span></div>").join("") || '<p class="muted">Nothing to show.</p>';
+}
+function stacked(segs) {
+  const total = segs.reduce((a, s) => a + s.n, 0) || 1;
+  return '<div class="stk" role="img" aria-label="Share of total">' + segs.filter((s) => s.n > 0).map((s) => '<span style="flex:' + s.n + ";background:" + s.color + '" title="' + esc(s.label) + ": " + fmt(s.n) + '"></span>').join("") + '</div><div class="leg">' + segs.map((s) => '<div><i style="background:' + s.color + '"></i><span>' + esc(s.label) + "</span><b>" + fmt(s.n) + "</b><em>" + Math.round(s.n / total * 100) + "%</em></div>").join("") + "</div>";
+}
+
 // src/admin/dashboard.js
 var DASH_KEY = "dash_v1";
 var TOKEN_KEY = "gtok_v1";
@@ -528,10 +618,15 @@ function parseSnapshots(rows) {
     });
     return o;
   };
-  const last = obj(body[body.length - 1]);
+  const last = obj(body[body.length - 1]), series = { onsite: [], queue: [] };
+  for (const r of body.slice(-30)) {
+    const o = obj(r);
+    series.onsite.push(o.onsite || 0);
+    series.queue.push(o.queue || 0);
+  }
   for (let i = body.length - 2; i >= 0; i--) {
     const o = obj(body[i]);
-    if (o.date < last.date) return { prev: o, last };
+    if (o.date < last.date) return { prev: o, last, series };
   }
   return null;
 }
@@ -578,7 +673,6 @@ async function loadDashboard(env) {
     return stale;
   }
 }
-var fmt = (n) => Number(n).toLocaleString("en-US");
 function winnipegOffsetMin(ms) {
   const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/Winnipeg", timeZoneName: "longOffset" }).formatToParts(new Date(ms)).find((x) => x.type === "timeZoneName");
   const m = p && p.value.match(/GMT([+-])(\d{2}):?(\d{2})?/);
@@ -590,6 +684,11 @@ function minutesOld(generatedAt, nowMs) {
   return Math.round((nowMs - (t - winnipegOffsetMin(t) * 6e4)) / 6e4);
 }
 var ago = (m) => m === null ? "unknown" : m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago";
+var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var dayLabel = (d) => {
+  const m = String(d).match(/^\d{4}-(\d{2})-(\d{2})$/);
+  return m ? MON[+m[1] - 1] + " " + +m[2] : String(d);
+};
 function delta(cur, prev, label, lowerIsBetter) {
   if (prev === void 0 || prev === null) return "";
   const d = cur - prev;
@@ -598,78 +697,81 @@ function delta(cur, prev, label, lowerIsBetter) {
   return '<span class="dl ' + (good ? "up" : "dn") + '">' + (d > 0 ? "&#9650; +" : "&#9660; &minus;") + fmt(Math.abs(d)) + " " + esc(label) + "</span>";
 }
 var DASH_CSS = `
-.dash{display:grid;gap:18px}
-.dh{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
-.dh h2{margin:0}.dh .sub{margin:2px 0 0}
-.finder{display:flex;gap:8px;flex:1 1 320px;max-width:460px}.finder input{margin:0;flex:1}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
-.kpi{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;display:block;color:inherit;position:relative}
-a.kpi:hover{border-color:#c9c9d0}
-.kpi .lb{font-size:13px;color:var(--quiet);font-weight:600}
-.kpi .nu{font-size:34px;font-weight:700;letter-spacing:-.02em;line-height:1.15;margin:4px 0 2px}
-.kpi .ft{font-size:13px;color:#3a3a3c}
+.dash{display:grid;gap:16px;max-width:1240px}
+.dh{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.dh h2{margin:0;font-size:26px;letter-spacing:-.02em}.dh .sub{margin:3px 0 0;color:#4d6a6a}
+.finder{display:flex;gap:0;flex:1 1 300px;max-width:420px;background:#fff;border-radius:999px;box-shadow:0 2px 12px rgba(20,90,90,.08);padding:5px}
+.finder input{margin:0;flex:1;border:0;background:transparent;padding:9px 16px}.finder input:focus{outline:none}
+.finder button{border:0;border-radius:999px;background:#14A89A;color:#fff;font-weight:600;font-size:14px;padding:0 20px;cursor:pointer}.finder button:hover{background:#0E8F84}
+.g{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}
+.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
+.card{background:#fff;border-radius:20px;padding:20px 22px;box-shadow:0 2px 14px rgba(20,90,90,.08);color:inherit;position:relative;min-width:0}
+.card h3{margin:0;font-size:16px;letter-spacing:-.01em}.card .sub{margin:2px 0 14px;font-size:13px;color:var(--quiet)}
+a.card:hover{box-shadow:0 4px 20px rgba(20,90,90,.16)}
+.k{display:flex;flex-direction:column;gap:2px;padding:18px 20px}
+.k .top{display:flex;justify-content:space-between;align-items:center}
+.k .lb{font-size:13px;font-weight:600;color:var(--quiet)}
+.k .bub{width:34px;height:34px;border-radius:12px;display:grid;place-items:center}
+.k .bub svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.k .row{display:flex;justify-content:space-between;align-items:flex-end;gap:8px}
+.k .nu{font-size:36px;font-weight:700;letter-spacing:-.03em;line-height:1.1;margin-top:6px}
+.k .ft{font-size:13px;color:#3a3a3c}
+.spark{width:112px;height:36px;flex:none}
 .dl{font-size:12.5px;font-weight:600;color:var(--quiet);display:block;margin-top:2px}
 .dl.up{color:var(--green-ink)}.dl.dn{color:var(--red-ink)}
-.card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:18px 20px}
-.card h3{margin:0 0 2px;font-size:16px}.card .sub{margin:0 0 14px;font-size:13px}
-.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
-.attn{display:grid;gap:8px}
-.attn a,.attn div{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:11px 14px;border-radius:var(--r-sm);background:var(--gray-soft);color:inherit;font-size:14px}
-.attn .n{font-weight:700;white-space:nowrap}
-.attn .hot{background:var(--amber-soft);color:var(--amber-ink)}
-.hb{display:grid;grid-template-columns:104px 1fr 56px;gap:10px;align-items:center;margin:7px 0;font-size:13.5px}
-.hb .tr{background:var(--gray-soft);border-radius:999px;height:10px;overflow:hidden}
-.hb .fl{display:block;height:100%;background:var(--blue-ink);border-radius:0 999px 999px 0;min-width:2px}
-.hb .v{text-align:right;font-weight:700}
-.wk{display:flex;align-items:flex-end;gap:6px;height:150px;border-bottom:1px solid var(--line);padding-top:18px}
-.wk .c{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;min-width:0}
-.wk .b{width:100%;max-width:28px;background:var(--blue-ink);border-radius:4px 4px 0 0;min-height:2px}
-.wk .c.cur .b{opacity:.45}
-.wk .t{font-size:11.5px;font-weight:700;margin-bottom:3px}
-.wkl{display:flex;gap:6px;margin-top:6px}.wkl span{flex:1;text-align:center;font-size:11px;color:var(--quiet);min-width:0}
-.ucard{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-.pulse{position:absolute;top:14px;right:14px;width:11px;height:11px;border-radius:50%;background:var(--amber-ink)}
-@keyframes pl{0%{box-shadow:0 0 0 0 rgba(133,79,11,.55)}70%{box-shadow:0 0 0 10px rgba(133,79,11,0)}100%{box-shadow:0 0 0 0 rgba(133,79,11,0)}}
-.pulse{animation:pl 1.8s infinite}
+.k.alert{background:#FFF4DB;box-shadow:0 0 0 2px #E8A317 inset}
+.pulse{position:absolute;top:18px;right:62px;width:11px;height:11px;border-radius:50%;background:#C98A0B;animation:pl 1.8s infinite}
+@keyframes pl{0%{box-shadow:0 0 0 0 rgba(201,138,11,.55)}70%{box-shadow:0 0 0 10px rgba(201,138,11,0)}100%{box-shadow:0 0 0 0 rgba(201,138,11,0)}}
 @media(prefers-reduced-motion:reduce){.pulse{animation:none}}
-.kpi.alert{border-color:var(--amber-ink);background:var(--amber-soft)}
+.chart{width:100%;height:auto;display:block}
+.ax{font-size:11px;fill:#6e6e73}.vl{font-size:12px;font-weight:700;fill:#1d1d1f}
+.donut{width:190px;height:190px;flex:none}.dbig{font-size:30px;font-weight:700;fill:#1d1d1f}.dsm{font-size:11.5px;fill:#6e6e73}
+.ring{width:112px;height:112px}.rbig{font-size:23px;font-weight:700;fill:#1d1d1f}
+.split{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.rings{display:flex;gap:18px;justify-content:space-around;flex-wrap:wrap}
+.rg{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;max-width:150px}
+.rg b{font-size:15px}.rg span{font-size:12.5px;color:var(--quiet);line-height:1.35}
+.leg{display:grid;gap:7px;flex:1;min-width:170px}
+.leg div{display:grid;grid-template-columns:12px 1fr auto 40px;gap:9px;align-items:center;font-size:13.5px}
+.leg i{width:12px;height:12px;border-radius:4px}.leg b{text-align:right}.leg em{font-style:normal;color:var(--quiet);text-align:right;font-size:12.5px}
+.stk{display:flex;gap:2px;height:16px;border-radius:999px;overflow:hidden;margin:4px 0 14px}.stk span{min-width:4px}
+.hb{display:grid;grid-template-columns:96px 1fr 56px;gap:10px;align-items:center;margin:8px 0;font-size:13.5px}
+.hb .tr{background:#EEF3F3;border-radius:999px;height:10px;overflow:hidden}
+.hb .fl{display:block;height:100%;border-radius:0 999px 999px 0}
+.hb .v{text-align:right;font-weight:700}
+.attn{display:grid;gap:8px}
+.attn a,.attn div{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:11px 14px;border-radius:14px;background:#F2F7F7;color:inherit;font-size:14px}
+.attn .n{font-weight:700;white-space:nowrap}
+.attn .hot{background:#FFF4DB;color:#6a4300}
+.mini{display:inline-block;height:8px;border-radius:999px;background:#5A55D6;vertical-align:middle;margin-left:8px;min-width:3px}
 .stale{margin:0}
-@media(max-width:900px){.kpis{grid-template-columns:1fr 1fr}.cols{grid-template-columns:1fr}}
-@media(max-width:520px){.kpis{grid-template-columns:1fr}.hb{grid-template-columns:84px 1fr 48px}.wkl span:not(:nth-child(3n+1)){visibility:hidden}}
+@media(max-width:1000px){.c3{grid-column:span 6}.c4,.c5,.c6,.c7,.c8{grid-column:span 12}}
+@media(max-width:560px){.c3{grid-column:span 12}.hb{grid-template-columns:78px 1fr 48px}.donut{width:160px;height:160px}}
 `;
-function bars(items, skipZero) {
-  const list = skipZero ? items.filter((i) => i.n > 0) : items, max = Math.max(1, ...list.map((i) => i.n));
-  return list.map((i) => '<div class="hb"><span>' + esc(i.label) + '</span><span class="tr"><span class="fl" style="width:' + Math.max(1, Math.round(i.n / max * 100)) + '%"></span></span><span class="v">' + fmt(i.n) + "</span></div>").join("") || '<p class="muted">Nothing to show.</p>';
-}
-function weekly(items) {
-  const max = Math.max(1, ...items.map((i) => i.n));
-  const lab = (d) => {
-    const m = String(d).match(/^\d{4}-(\d{2})-(\d{2})$/);
-    return m ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+m[1] - 1] + " " + +m[2] : esc(d);
-  };
-  return '<div class="wk" role="img" aria-label="Requests per week">' + items.map((i, k) => '<div class="c' + (k === items.length - 1 ? " cur" : "") + '" title="Week of ' + esc(lab(i.day)) + ": " + i.n + ' requests"><span class="t">' + fmt(i.n) + '</span><span class="b" style="height:' + Math.max(1, Math.round(i.n / max * 100)) + '%"></span></div>').join("") + '</div><div class="wkl">' + items.map((i) => "<span>" + lab(i.day) + "</span>").join("") + '</div><p class="muted" style="margin:8px 0 0">Weeks start on Monday. The last bar is the week in progress.</p>';
-}
-function table(head, rows) {
-  return '<div class="tblwrap"><table class="tbl"><thead><tr>' + head.map((h) => "<th>" + h + "</th>").join("") + "</tr></thead><tbody>" + (rows.join("") || '<tr><td colspan="' + head.length + '" class="muted">Nothing to show.</td></tr>') + "</tbody></table></div>";
-}
+var tbl = (head, rows) => '<div class="tblwrap"><table class="tbl"><thead><tr>' + head.map((h) => "<th>" + h + "</th>").join("") + "</tr></thead><tbody>" + (rows.join("") || '<tr><td colspan="' + head.length + '" class="muted">Nothing to show.</td></tr>') + "</tbody></table></div>";
 function renderDashboard(session, cache, stats, nowMs) {
   const d = cache && cache.dash, newCount = stats.newMaint;
-  const tabs = adminTabs("dash", newCount);
   if (!d) {
-    return pageShell(session, "admin", 0, 0, 0, '<div class="panel wide">' + tabs + `<h2>Dashboard</h2><div class="empty" style="box-shadow:none;padding:30px 0"><h3>No data yet</h3><p>The Sheet has not written the DASHBOARD tab yet. In the Sheet's Apps Script, run <b>wrsRefreshDashboard</b> once, then reload this page.</p></div></div>`);
+    return adminShell(session, "dash", `<div class="panel wide"><h2>Dashboard</h2><div class="empty" style="box-shadow:none;padding:30px 0"><h3>No data yet</h3><p>The Sheet has not written the DASHBOARD tab yet. In the Sheet's Apps Script, run <b>wrsRefreshDashboard</b> once, then reload this page.</p></div></div>`, newCount);
   }
-  const k = d.kpi, prev = cache.snap && cache.snap.prev, age = minutesOld(d.meta.generated_at, nowMs);
+  const k = d.kpi, prev = cache.snap && cache.snap.prev, ser = cache.snap && cache.snap.series, age = minutesOld(d.meta.generated_at, nowMs);
   const since = prev ? "since " + prev.date.slice(5) : "";
-  const portalPct = k.agents_with_onsite ? Math.round(stats.portalUsers / k.agents_with_onsite * 100) : 0;
+  const share = (a, b) => b ? Math.round(a / b * 100) : 0;
+  const weeks = d.weekly.map((w) => ({ label: dayLabel(w.day), n: w.n }));
   const stale = age !== null && age > 45 ? '<div class="notice err stale" role="alert"><span>This data is ' + esc(ago(age)) + ". The Sheet refresh may have stopped; check the trigger in Apps Script.</span></div>" : "";
-  const kpis = '<section class="kpis" aria-label="Key numbers"><div class="kpi"><div class="lb">Signs on site</div><div class="nu">' + fmt(k.onsite_total) + '</div><div class="ft">' + fmt(k.agents_with_onsite) + " realtors</div>" + delta(k.onsite_total, prev && prev.onsite, since) + '</div><div class="kpi"><div class="lb">In queue</div><div class="nu">' + fmt(k.queue_total) + '</div><div class="ft">' + (k.queue_total ? "oldest " + fmt(k.queue_oldest_days) + " days" : "queue is empty") + "</div>" + delta(k.queue_total, prev && prev.queue, since, true) + '</div><div class="kpi"><div class="lb">Requests, last 30 days</div><div class="nu">' + fmt(k.requests_30d) + '</div><div class="ft">' + fmt(k.requests_7d) + " in the last 7 days</div>" + delta(k.requests_30d, k.requests_prev_30d, "vs previous 30 days") + "</div>" + (newCount ? '<a class="kpi alert" href="/admin/maintenance"><span class="pulse" aria-hidden="true"></span><div class="lb">Maintenance requests</div><div class="nu">' + newCount + '</div><div class="ft">new, waiting for you</div></a>' : '<a class="kpi" href="/admin/maintenance"><div class="lb">Maintenance requests</div><div class="nu">0</div><div class="ft">nothing new</div></a>') + "</section>";
+  const bub = (ic, bg, fg) => '<span class="bub" style="background:' + bg + ";color:" + fg + '">' + icon(ic) + "</span>";
+  const kpis = '<div class="g"><section class="card k c3" aria-label="Signs on site"><div class="top"><span class="lb">Signs on site</span>' + bub("pin", "#E4E3FA", "#3A33A8") + '</div><div class="row"><div class="nu">' + fmt(k.onsite_total) + "</div>" + sparkline(ser && ser.onsite, COLORS.indigo) + '</div><div class="ft">' + fmt(k.agents_with_onsite) + " realtors</div>" + delta(k.onsite_total, prev && prev.onsite, since) + '</section><section class="card k c3" aria-label="In queue"><div class="top"><span class="lb">In queue</span>' + bub("clock", "#D4F1EE", "#0B6F65") + '</div><div class="row"><div class="nu">' + fmt(k.queue_total) + "</div>" + sparkline(ser && ser.queue, COLORS.teal) + '</div><div class="ft">' + (k.queue_total ? "oldest " + fmt(k.queue_oldest_days) + " days" : "queue is empty") + "</div>" + delta(k.queue_total, prev && prev.queue, since, true) + '</section><section class="card k c3" aria-label="Requests"><div class="top"><span class="lb">Requests, last 30 days</span>' + bub("calendar", "#FCEBC4", "#7A4F00") + '</div><div class="row"><div class="nu">' + fmt(k.requests_30d) + "</div>" + sparkline(weeks.map((w) => w.n), COLORS.amber) + '</div><div class="ft">' + fmt(k.requests_7d) + " in the last 7 days</div>" + delta(k.requests_30d, k.requests_prev_30d, "vs previous 30 days") + "</section>" + (newCount ? '<a class="card k c3 alert" href="/admin/maintenance"><span class="pulse" aria-hidden="true"></span><div class="top"><span class="lb">Maintenance requests</span>' + bub("wrench", "#FCEBC4", "#7A4F00") + '</div><div class="nu">' + newCount + '</div><div class="ft">new, waiting for you</div></a>' : '<a class="card k c3" href="/admin/maintenance"><div class="top"><span class="lb">Maintenance requests</span>' + bub("wrench", "#EEF3F3", "#4d6a6a") + '</div><div class="nu">0</div><div class="ft">nothing new</div></a>') + "</div>";
   const att = [];
   if (k.queue_gt30) att.push('<a class="hot" href="#queue"><span>In queue for more than 30 days</span><span class="n">' + fmt(k.queue_gt30) + "</span></a>");
   if (k.pending_removes) att.push('<a href="#queue"><span>Removals not done yet' + (k.pending_removes_gt30 ? " (" + fmt(k.pending_removes_gt30) + " for more than 30 days)" : "") + '</span><span class="n">' + fmt(k.pending_removes) + "</span></a>");
   att.push('<div><span>On site for more than 1 year</span><span class="n">' + fmt(k.onsite_gt365) + "</span></div>");
   att.push('<div><span>On site for more than 90 days</span><span class="n">' + fmt(k.onsite_gt90) + "</span></div>");
-  const body = '<div class="panel wide dash">' + tabs + noteHTML("ok", stats.note) + stale + '<div class="dh"><div><h2>Dashboard</h2><div class="sub">Updated ' + esc(ago(age)) + '. Signs shown are installed and not yet removed, as recorded in the Sheet.</div></div><form class="finder" method="GET" action="/admin/users"><input type="search" name="q" placeholder="Find a realtor, office or Sheet name" aria-label="Find a realtor"><button class="btn dark" type="submit">Search</button></form></div>' + kpis + '<div class="cols"><section class="card"><h3>Needs attention</h3><p class="sub muted">Where the Sheet may be out of date or work is waiting.</p><div class="attn">' + att.join("") + '</div></section><section class="card"><h3>Portal access</h3><p class="sub muted">Realtors who can sign in, against realtors with signs on site.</p><div class="ucard"><div><div style="font-size:30px;font-weight:700;line-height:1.1">' + fmt(stats.portalUsers) + '</div><div class="muted">of ' + fmt(k.agents_with_onsite) + " realtors with signs on site (" + portalPct + '%)</div></div><a class="btn ghost sm" href="/admin/users">Manage users</a></div></section></div><div class="cols"><section class="card"><h3>How long signs have been on site</h3><p class="sub muted">Median ' + fmt(k.onsite_median_days) + " days. Oldest " + fmt(k.onsite_oldest_days) + " days.</p>" + bars(d.buckets) + '</section><section class="card"><h3>Requests per week</h3><p class="sub muted">New orders entered in the Sheet, last 12 weeks.</p>' + weekly(d.weekly) + '</section></div><div class="cols"><section class="card"><h3>On site by service</h3><p class="sub muted">Signs on site today.</p>' + bars(d.onsiteService) + '</section><section class="card"><h3>Requests by service</h3><p class="sub muted">Last 30 days.</p>' + bars(d.service30) + '</section></div><div class="cols"><section class="card"><h3>Realtors with the most signs on site</h3><p class="sub muted">The ones to talk to first.</p>' + table(["Realtor", "Office", "On site", "Oldest"], d.topAgents.map((a) => '<tr><td><a href="/admin/users?q=' + encodeURIComponent(a.name) + '">' + esc(a.name) + "</a></td><td>" + esc(a.office) + "</td><td><b>" + fmt(a.n) + "</b></td><td>" + fmt(a.oldest) + " d</td></tr>")) + '</section><section class="card"><h3>Offices with the most signs on site</h3><p class="sub muted">Where your signs are concentrated.</p>' + table(["Office", "On site", "Realtors", "Oldest"], d.topOffices.map((o) => "<tr><td>" + esc(o.name) + "</td><td><b>" + fmt(o.n) + "</b></td><td>" + fmt(o.agents) + "</td><td>" + fmt(o.oldest) + " d</td></tr>")) + '</section></div><section class="card" id="queue"><h3>Oldest requests in the queue</h3><p class="sub muted">Showing the ' + d.queue.length + " oldest of " + fmt(k.queue_total) + ".</p>" + table(["Address", "Realtor", "Service", "Waiting"], d.queue.map((q) => "<tr><td>" + esc(q.address) + "</td><td>" + esc(q.agent) + "</td><td>" + esc(q.service) + "</td><td>" + (q.days === null ? '<span class="muted">no date</span>' : '<span class="chip' + (q.days > 30 ? " warn" : "") + '">' + fmt(q.days) + " d</span>") + "</td></tr>")) + "</section></div><style>" + DASH_CSS + "</style>";
-  return pageShell(session, "admin", 0, 0, 0, body);
+  const buckets = d.buckets.map((b, i) => ({ label: b.label, n: b.n, color: b.label === "No valid date" ? "#C9D3D3" : AGE_RAMP[Math.min(i, AGE_RAMP.length - 1)] }));
+  const svcColors = [COLORS.indigo, COLORS.teal, COLORS.amber, "#8E9AA0"];
+  const maxA = Math.max(1, ...d.topAgents.map((a) => a.n)), maxO = Math.max(1, ...d.topOffices.map((o) => o.n));
+  const bar = (n, max) => '<span class="mini" style="width:' + Math.max(3, Math.round(n / max * 70)) + 'px"></span>';
+  const body = '<div class="dash">' + noteHTML("ok", stats.note) + stale + '<div class="dh"><div><h2>Dashboard</h2><div class="sub">Updated ' + esc(ago(age)) + '. Signs shown are installed and not yet removed, as recorded in the Sheet.</div></div><form class="finder" method="GET" action="/admin/users"><input type="search" name="q" placeholder="Find a realtor, office or Sheet name" aria-label="Find a realtor"><button type="submit">Search</button></form></div>' + kpis + '<div class="g"><section class="card c8"><h3>Requests per week</h3><p class="sub">New orders entered in the Sheet, last 12 weeks. Weeks start on Monday; the last point is the week in progress.</p>' + areaChart(weeks, COLORS.indigo, "requests") + '</section><section class="card c4"><h3>Where the list stands</h3><p class="sub">Two shares worth moving.</p><div class="rings"><div class="rg">' + ring(share(stats.portalUsers, k.agents_with_onsite), COLORS.indigo) + "<b>Portal access</b><span>" + fmt(stats.portalUsers) + " of " + fmt(k.agents_with_onsite) + ' realtors with signs on site</span></div><div class="rg">' + ring(share(k.onsite_gt365, k.onsite_total), COLORS.amber) + "<b>Over 1 year</b><span>" + fmt(k.onsite_gt365) + " of " + fmt(k.onsite_total) + ' signs on site</span></div></div><div style="text-align:center;margin-top:14px"><a class="btn ghost sm" href="/admin/users">Manage users</a></div></section></div><div class="g"><section class="card c6"><h3>How long signs have been on site</h3><p class="sub">Median ' + fmt(k.onsite_median_days) + " days. Oldest " + fmt(k.onsite_oldest_days) + ' days. Darker means older.</p><div class="split">' + donut(buckets, 190, 26, fmt(k.onsite_total), "on site") + '<div class="leg">' + buckets.map((b) => '<div><i style="background:' + b.color + '"></i><span>' + esc(b.label) + "</span><b>" + fmt(b.n) + "</b><em>" + share(b.n, k.onsite_total) + "%</em></div>").join("") + '</div></div></section><section class="card c6"><h3>Needs attention</h3><p class="sub">Where the Sheet may be out of date or work is waiting.</p><div class="attn">' + att.join("") + '</div></section></div><div class="g"><section class="card c6"><h3>On site by service</h3><p class="sub">Signs on site today.</p>' + stacked(d.onsiteService.map((s, i) => ({ label: s.label, n: s.n, color: svcColors[i % svcColors.length] }))) + '</section><section class="card c6"><h3>Requests by service</h3><p class="sub">Last 30 days.</p>' + hbars(d.service30, COLORS.teal) + '</section></div><div class="g"><section class="card c6"><h3>Realtors with the most signs on site</h3><p class="sub">The ones to talk to first.</p>' + tbl(["Realtor", "Office", "On site", "Oldest"], d.topAgents.map((a) => '<tr><td><a href="/admin/users?q=' + encodeURIComponent(a.name) + '">' + esc(a.name) + "</a></td><td>" + esc(a.office) + "</td><td><b>" + fmt(a.n) + "</b>" + bar(a.n, maxA) + "</td><td>" + fmt(a.oldest) + " d</td></tr>")) + '</section><section class="card c6"><h3>Offices with the most signs on site</h3><p class="sub">Where your signs are concentrated.</p>' + tbl(["Office", "On site", "Realtors", "Oldest"], d.topOffices.map((o) => "<tr><td>" + esc(o.name) + "</td><td><b>" + fmt(o.n) + "</b>" + bar(o.n, maxO) + "</td><td>" + fmt(o.agents) + "</td><td>" + fmt(o.oldest) + " d</td></tr>")) + '</section></div><section class="card" id="queue"><h3>Oldest requests in the queue</h3><p class="sub">Showing the ' + d.queue.length + " oldest of " + fmt(k.queue_total) + ".</p>" + tbl(["Address", "Realtor", "Service", "Waiting"], d.queue.map((q) => "<tr><td>" + esc(q.address) + "</td><td>" + esc(q.agent) + "</td><td>" + esc(q.service) + "</td><td>" + (q.days === null ? '<span class="muted">no date</span>' : '<span class="chip' + (q.days > 30 ? " warn" : "") + '">' + fmt(q.days) + " d</span>") + "</td></tr>")) + "</section></div><style>" + DASH_CSS + "</style>";
+  return adminShell(session, "dash", body, newCount);
 }
 
 // src/shared/auth.js
