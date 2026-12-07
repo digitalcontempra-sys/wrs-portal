@@ -1,4 +1,5 @@
 import { ADMIN_MSGS, parseAliases, renderAdminUserEdit, renderAdminUsers, renderMaintForm, renderMaintInbox, renderTempPassword, sameOrigin, tempPassword } from './views.js';
+import { loadDashboard, renderDashboard } from './dashboard.js';
 import { audit, dbUser, hashPassword } from '../shared/auth.js';
 import { SEC_HEADERS } from '../shared/security.js';
 import { renderLogin } from '../ui/layout.js';
@@ -35,6 +36,11 @@ export async function adminRoutes(request, env, ctx, url, sess, DB) {
   const note = ADMIN_MSGS[msgKey] || '';
 
   if (path === '/admin' && !post) {
+      const [cache, pu] = await Promise.all([loadDashboard(env), DB.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND role != \'admin\'').bind().first()]);
+      return html(renderDashboard(session, cache, {newMaint: await newCount(), portalUsers: pu.n, note}, Date.now()));
+  }
+
+  if (path === '/admin/users' && !post) {
     const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
     const like = '%' + q.replace(/[\\%_]/g, c => '\\' + c) + '%';
     const res = q
