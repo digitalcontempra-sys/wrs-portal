@@ -132,27 +132,27 @@ const DASH_CSS = `
 .k{display:flex;flex-direction:column;padding:12px 22px 12px;color:inherit}
 .k .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:-2px}
 .k .lb{font-size:15px;font-weight:500;color:#48484a}
-.k .bub{width:34px;height:34px;border-radius:12px;display:grid;place-items:center}
+.k .bub{width:30px;height:30px;border-radius:11px;display:grid;place-items:center}
 .k .bub svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .k .row{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;margin-top:0}
-.k .nu{font-size:52px;font-weight:700;letter-spacing:-.035em;line-height:1}
-.k .ft{font-size:18px;font-weight:500;color:#2c2c2e;margin-top:1px;line-height:1.15}.k .ft.one{font-size:15px;font-weight:400}
-.k .ck b{display:block;font-size:24px;font-weight:700;color:#1d1d1f;margin-top:0;line-height:1.15}.k .ck span{display:block;font-size:19px;line-height:1.2}
-.dl-w{min-height:16px}
-.k .kf{margin-top:auto;padding-top:6px;font-size:14px;font-weight:600;color:var(--blue-ink);display:flex;justify-content:space-between;align-items:center}
+.k .nu{font-size:48px;font-weight:700;letter-spacing:-.035em;line-height:1}
+.k .ft{font-size:17px;font-weight:500;color:#2c2c2e;margin-top:0;line-height:1.12}.k .ft.one{font-size:15px;font-weight:400}
+.k .ck b{display:block;font-size:22px;font-weight:700;color:#1d1d1f;margin-top:0;line-height:1.15}.k .ck span{display:block;font-size:17px;line-height:1.15}
+.dl-w{min-height:14px;font-size:12.5px;white-space:nowrap}.k .cta{height:30px;padding:0 14px;font-size:13px}
+.k .kf{margin-top:auto;padding-top:4px;font-size:14px;font-weight:600;color:var(--blue-ink);display:flex;justify-content:space-between;align-items:center}
 .k .kf.q{color:var(--quiet);font-weight:500}
 /* clock digits: DSEG7 Classic Bold Italic by keshikan (SIL OFL 1.1), digits and colon only */
 @font-face{font-family:Seg7;font-weight:700;font-style:italic;font-display:swap;src:url(data:font/woff2;base64,d09GMgABAAAAAAJ4AAsAAAAAB/wAAAItAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAAPBEICosoiA8BNgIkAzQLHAAEIAUGByAbhgUAjsN0aycHTg0VteA1H35/77n4HEA2maWIcUtbKMrKD56Hy73GHBiHiy7aIOGJZAtwU2BpYOmaNAGz9X2ey+mNlXVRemYh3prWBm1j1r1f2xaFbQxwbYUo0DDzRiYZPt9U3W0rtBOcGdFzDJDSyT9mx/Q7OWluuGkoQCFlMIkED1OroypxQBp/3TdAfjNw8lxT2lSiAFhBEwYyFjlsSXGegHqJiMhCuK7JXbbEyhFBUBIAKL0C9AG8AGkBqIUGvNQCYlCI7EsOEcTgkEAMJpGIqyK2WEmJuWKMLZg+/2uirV2iKS8IyMottC9Q0ErL7QxQsstUrNJRyPXNLiixy5Vrpxd0+Cra5yg1rW9tS8tUTM8h9lQwdExvvkcgfmb83rIvvB32MiCPbmYBoMbZYBrYSxvSbfJU+wve2pPl48nT1c0BnTUrTmmtDH7fuXJAS34WO8YZhbpGk+qXs6i/Z/e3qAgxfl2qzezeUSVnsY0gPHjjqZh+1U9Hu82GF7JmlOI6dzriqe7J4kzutxrZkkyqc/6jzvI7Rg91GA9kLQMOvhlMH3WgjdKGvNp9++04Hab/ouKjcQ2PhVa4QxiHE+Lb1gdDxkPL621l47OtyEZfWNpofIqOttzO34lZiSvw32x7fuIvmcV0J/BVuLzxA/rTygxSUKbxWDmuCEJzAxUymHol0ggzngHKDu5J6j6OoCaolJ5geYFnNCEAlOCMJBI0tWIwQPiUWT2yCAA=) format('woff2')}
 #ck-t{font-family:Seg7,'Courier New',monospace;font-weight:700;font-style:italic;letter-spacing:.02em}
 @font-face{font-family:Seg14;font-weight:700;font-style:italic;font-display:swap;src:url(data:font/woff2;base64,d09GMgABAAAAAAI8AAsAAAAABJAAAAHyAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAATBEICoRghBQBNgIkAxALDAAEIAUGByAbdwNAnoWx82IIjMqaTqW4uBdZZPd9PajnDMw7mHtBoiCDQmbyl+If2fHw9HV7tztz/STgQLMAc6gG94v2euRU7QHr12JTq1ARz7eWvxXwnW22zJaBT8+12TtAj2iZyGybBDk4JOaQnN/gVijrJj+DymReEQP/JVH2yrPkIDeF8mWOlnRktmGDixLFJ1AjapTgyQy70HKgcCwo+B8WlF4AGRG3VBSiRAg4G4jX4locCF0tyCAuAgAVkEAL1hXILvhQMqbGYZ9kG9LHUZPGf7UhNVpQbbyec4vmUk5EYemMtVlwv1pmWerAW61ZVUyFdWWlfaNvFVmVvdC6JZ4R6suJqg5NoaiskrFK/ary4zWVjHOqrRLWcaokUw8A+t5nGGiy8zM35BFx7itOvM5oS9tr2Gi4mprg4BH/fSnes29D1VZ34b4SFyF5q0svD8IjweWMynBFU2+/YIY9Hi6RdtBwRXXY47QtbV+01dlyiZurG2IrTGK/lJZo74kWw3rul/0qRx9f7WxyHVHs+W5Mdu2VkCSRpO3I6onoeegasyjO/tXGh56YfiSaxXH1zfscxm/q9n4/bjRO+K9lik8AL3zurgLAx4SXc0gSmD/9pKzmqftrhuBA0pg26FhWsfrg6gHEyLcqAyofNJ272W/ViggCwgg=) format('woff2')}
-#ck-p{font-family:Seg14,'Courier New',monospace;font-weight:700;font-style:italic;letter-spacing:.04em;font-size:21px;margin-left:2px}
+#ck-p{font-family:Seg14,'Courier New',monospace;font-weight:700;font-style:italic;letter-spacing:.04em;font-size:19px;margin-left:2px}
 .cl{font-style:normal;animation:clb 1s steps(1) infinite}@keyframes clb{50%{opacity:.12}}@media (prefers-reduced-motion:reduce){.cl{animation:none}}
-.k.kc .nu{font-size:56px;white-space:nowrap}.k.kc .nu small{font-size:28px}.k.kc .kf{margin-top:0;padding-top:8px;font-size:14px;color:#48484a;font-weight:600}
+.k.kc .nu{font-size:52px;white-space:nowrap}.k.kc .nu small{font-size:28px}.k.kc .kf{margin-top:0;padding-top:4px;font-size:13px;white-space:nowrap;color:#48484a;font-weight:600}
 a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),0 0 28px rgba(74,120,230,.45)}
 .spark{width:104px;height:36px;flex:none}
 .dl{font-size:14px;font-weight:600;color:var(--quiet);display:block;margin-top:3px}
 .dl.up{color:var(--green-ink)}.dl.dn{color:var(--red-ink)}
-.pbar{height:8px;border-radius:999px;background:#ECECF0;margin-top:6px;overflow:hidden}.pbar i{display:block;height:100%;background:var(--blue);border-radius:999px}
+.pbar{height:7px;border-radius:999px;background:#ECECF0;margin-top:4px;overflow:hidden}.pbar i{display:block;height:100%;background:var(--blue);border-radius:999px}
 .mt{border-color:rgba(239,159,39,.9);box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 2px #EF9F27,0 0 30px rgba(239,159,39,.45)}
 .mt .req{display:grid;gap:7px;margin:10px 0 2px}
 .mt .req div{font-size:13px;line-height:1.35;display:flex;gap:8px;justify-content:space-between}
@@ -265,7 +265,7 @@ export function renderDashboard(session, cache, stats, nowMs) {
     + '<div class="row"><div class="nu">' + fmt(k.requests_30d) + '</div></div><div class="ft">' + fmt(k.requests_7d) + ' in the last 7 days</div><div class="dl-w">' + delta(k.requests_30d, k.requests_prev_30d, 'vs previous 30 days') + '</div><div class="kf q">Weekly detail below</div></section>';
   const pct = share(stats.portalUsers, k.agents_with_onsite);
   const portal = '<section class="card k" aria-label="Portal access">' + kpiTop('Portal access', 'user', '#ECECF0', '#3a3a3c')
-    + '<div class="row"><div class="nu">' + fmt(stats.portalUsers) + '</div></div><div class="ft">of ' + fmt(k.agents_with_onsite) + ' realtors with signs on site (' + pct + '%)</div><div class="pbar" role="img" aria-label="' + pct + ' percent"><i style="width:' + Math.max(pct, 1) + '%"></i></div>'
+    + '<div class="row"><div class="nu">' + fmt(stats.portalUsers) + '</div></div><div class="ft" title="Realtors with signs on site">of ' + fmt(k.agents_with_onsite) + ' realtors (' + pct + '%)</div><div class="pbar" role="img" aria-label="' + pct + ' percent"><i style="width:' + Math.max(pct, 1) + '%"></i></div>'
     + '<div class="kf"><a class="cta line" href="/admin/users">Add users' + arrow + '</a></div></section>';
 
   // Needs attention: three tabs, 10 rows each, and a button to the full filtered list.
