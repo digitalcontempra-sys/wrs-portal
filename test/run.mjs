@@ -550,10 +550,12 @@ await t('dashboard map: set-up hint without GEO data; with data it draws the 12 
   globalThis.__dash = withGeo; kv._m.delete('dash_v1');
   const b = await (await call(e, '/admin', {cookie: adm})).text();
   const svg = b.slice(b.indexOf('<svg class="amap"'), b.indexOf('</svg>', b.indexOf('<svg class="amap"')));
-  assert.equal((svg.match(/<path d="M/g) || []).length, 12);
-  for (const nm of ['St. James-Assiniboia', 'Assiniboine South', 'Fort Garry', 'St. Vital', 'St. Boniface', 'Transcona', 'River East', 'Seven Oaks', 'Inkster', 'Point Douglas', 'Downtown', 'River Heights']) assert.ok(b.includes('>' + nm + '</text>'), nm);
-  assert.match(b, /<tspan[^>]*> · 14%<\/tspan>/);                                        // Downtown 1100 of 7800 placed (counts + other)
-  assert.match(b, /Surroundings<small>/); assert.match(b, /<b>300<\/b><em>4%<\/em>/);
+  assert.equal((svg.match(/<path d="M[^"]*" fill="#[0-9a-f]{6}" stroke="#fff"/g) || []).length, 12);   // the 12 areas, apart from the faint towns and rivers
+  for (const nm of ['St. James-Assiniboia', 'Assiniboine South', 'Fort Garry', 'St. Vital', 'St. Boniface', 'Transcona', 'River East', 'Seven Oaks', 'Inkster', 'Point Douglas', 'Downtown', 'River Heights']) assert.ok(b.includes('>' + (nm === 'St. James-Assiniboia' ? 'St. James' : nm) + '</text>'), nm);
+  assert.ok(!/<tspan/.test(svg), 'the map prints counts only, no percent');
+  assert.match(svg, /Outside the city<\/text><text[^>]*>300<\/text>/); assert.match(svg, /Darker blue means more signs/);
+  assert.match(b, /Outside the city<small>/); assert.ok(!/Surroundings/.test(b)); assert.match(b, /<em>14%<\/em>/);          // list keeps count and percent
+ assert.match(b, /<b>300<\/b><em>4%<\/em>/);
   assert.match(b, /Mapping in progress\.<\/b> 8,100 of 9,160 signs located/); assert.match(b, /60 signs could not be placed/);
   const t = await (await call(e, '/admin', {cookie: adm})).text(); assert.equal(t, b);
   globalThis.__dash = withGeo.map(r => (r[0] === 'geo' && r[1] === 'pending') ? ['geo', 'pending', '0'] : r); kv._m.delete('dash_v1');
