@@ -14,6 +14,13 @@
 			"id": "42c940dda15d4b9093d895a0b7805058"
 		}
 	],
+	"r2_buckets": [
+		{
+			// Attached files (photos and PDFs). A lifecycle rule on the bucket deletes them after 60 days.
+			"binding": "FILES",
+			"bucket_name": "wrs-files"
+		}
+	],
 	"d1_databases": [
 		{
 			"binding": "DB",

@@ -1,10 +1,12 @@
 import { adminRoutes } from './admin/routes.js';
+import { sameOrigin } from './admin/views.js';
 import { adminShell } from './admin/shell.js';
 import { LEAFLET_CSS, LEAFLET_JS } from './assets/leaflet.js';
 import { SERVICES, SESSION_TTL } from './config.js';
 import { geocodeAddress } from './geo/geocode.js';
 import { audit, clearFailures, createSession, dbUser, hashPassword, minPassLen, readSession, recordFailure, sessionCookie, tooManyAttempts, verifyPassword } from './shared/auth.js';
 import { SHEET_KEY, buildSheetText, getSheetCache, selectRows, sheetHdr } from './shared/cache.js';
+import { filesRoute, filesUrl, pickFiles, saveFiles, uploadField } from './shared/files.js';
 import { SEC_HEADERS, esc, geoList, geoToken, safeCell, safeEqual } from './shared/security.js';
 import { appendRow, getGoogleToken, getSheetData, parseRows, updateUserRow } from './shared/sheets.js';
 import { buildRemoveIndex, getStatus, isIgnored } from './shared/status.js';
@@ -37,6 +39,17 @@ export default {
         'Cache-Control': 'public, max-age=31536000, immutable',
         'X-Content-Type-Options': 'nosniff',
       }});
+    }
+
+    // ── ATTACHED FILES: open with the link (no login), delete only for the admin ──
+    if (url.pathname.startsWith('/f/')) {
+      const isAdmin = async () => {
+        if (!DB || !sessionUser) return false;
+        const u = await dbUser(DB, sessionUser);
+        return !!(u && u.active && u.role === 'admin' && u.session_version === sess.v);
+      };
+      try { return await filesRoute(request, env, url, isAdmin, sameOrigin); }
+      catch (err) { console.error('wrs-portal files error:', err && err.stack ? err.stack : err); return new Response('Something went wrong. Please try again in a moment.', {status: 500}); }
     }
 
     // ── GEO: map coordinates for the signs on a user's On Site page (light: no Sheet access) ──
@@ -188,6 +201,26 @@ export default {
 
       const onsiteRows = activeRows.filter(r => r._status === 'onsite');
 
+      // ── NEW REQUEST FORM (also shown again with an error when a file is rejected) ──
+      const counts = [qCount, oCount, historyRows.length];
+      const requestPage = (ok, err, form, status) => {
+        const succ = ok ? '<div class="notice ok" role="status">'+icon('check')+'<span>Request sent. It now appears in your queue.</span></div>' : '';
+        const bad  = err ? '<div class="notice err" role="alert">'+icon('alert')+'<span>'+esc(err)+'</span></div>' : '';
+        form = form || {};
+        const opts = SERVICES.map(s=>'<option'+(form.service===s?' selected':'')+'>'+esc(s)+'</option>').join('');
+        const body = '<div class="panel">'+succ+bad
+          + '<h2>New service request</h2>'
+          + '<div class="sub">Sending as <b>'+esc(session.username)+'</b> &middot; '+esc(session.office)+'</div>'
+          + '<form method="POST" action="/submit"'+(env.FILES ? ' enctype="multipart/form-data" data-up' : '')+'>'
+          + '<label for="svc">Service</label><select id="svc" name="service" required><option value="">Choose a service</option>'+opts+'</select>'
+          + '<label for="adr">Address</label><input id="adr" type="text" name="address" placeholder="e.g. 123 Main Street" maxlength="200" value="'+esc(form.address||'')+'" required />'
+          + '<label for="ins">Instructions <span class="opt">(optional)</span></label><textarea id="ins" name="instructions" placeholder="Gate code, placement, anything we should know" rows="4" maxlength="1000" style="resize:vertical">'+esc(form.instructions||'')+'</textarea>'
+          + (env.FILES ? uploadField : '')
+          + '<button class="btn block" type="submit">Send request</button>'
+          + '</form></div>';
+        return html(pageShell(session,'request',...counts,body), status);
+      };
+
       // ── SUBMIT ──
       if (url.pathname === '/submit' && request.method === 'POST') {
         const body         = await request.formData();
@@ -195,10 +228,14 @@ export default {
         const address      = (body.get('address')||'').trim().slice(0, 200);
         const instructions = (body.get('instructions')||'').trim().slice(0, 1000);
         if (!SERVICES.includes(service) || !address) return new Response('', {status:302, headers:{Location:'/request'}});
+        const picked = env.FILES ? pickFiles(body) : [];
+        const saved  = picked.length ? await saveFiles(env.FILES, picked, session.username, 'request') : {token: '', count: 0};
+        if (saved.error) return requestPage(false, saved.error, {service, address, instructions}, 400);
         const token = await getGoogleToken(privateKeyB64);
-        await appendRow(token, [today(),'','','',safeCell(address),service,safeCell(session.username),safeCell(session.office),safeCell(instructions),'','','','Portal']);
+        // Column N (Billing) stays empty; column O holds the link to the attached files.
+        await appendRow(token, [today(),'','','',safeCell(address),service,safeCell(session.username),safeCell(session.office),safeCell(instructions),'','','','Portal','', saved.token ? filesUrl(url.origin, saved.token) : '']);
         await KV.delete(SHEET_KEY); // invalidate cache
-        if (DB) audit(DB, ctx, current, 'request_sent', service + ' | ' + address);
+        if (DB) audit(DB, ctx, current, 'request_sent', service + ' | ' + address + (saved.count ? ' | ' + saved.count + ' file(s)' : ''));
         return new Response('', {status:302, headers:{Location:'/request?success=1'}});
       }
 
@@ -245,7 +282,6 @@ export default {
       }
 
       // ── PAGES ──
-      const counts = [qCount, oCount, historyRows.length];
       if (url.pathname === '/') {
         return html(pageShell(session,'active',...counts,ordersBody(activeRows,'active')));
       }
@@ -260,21 +296,7 @@ export default {
         return html(pageShell(session,'history',...counts,ordersBody(historyRows,'history')));
       }
 
-      if (url.pathname === '/request') {
-        const ok   = url.searchParams.get('success')==='1';
-        const succ = ok ? '<div class="notice ok" role="status">'+icon('check')+'<span>Request sent. It now appears in your queue.</span></div>' : '';
-        const opts = SERVICES.map(s=>'<option>'+esc(s)+'</option>').join('');
-        const body = '<div class="panel">'+succ
-          + '<h2>New service request</h2>'
-          + '<div class="sub">Sending as <b>'+esc(session.username)+'</b> &middot; '+esc(session.office)+'</div>'
-          + '<form method="POST" action="/submit">'
-          + '<label for="svc">Service</label><select id="svc" name="service" required><option value="">Choose a service</option>'+opts+'</select>'
-          + '<label for="adr">Address</label><input id="adr" type="text" name="address" placeholder="e.g. 123 Main Street" maxlength="200" required />'
-          + '<label for="ins">Instructions <span class="opt">(optional)</span></label><textarea id="ins" name="instructions" placeholder="Gate code, placement, anything we should know" rows="4" maxlength="1000" style="resize:vertical"></textarea>'
-          + '<button class="btn block" type="submit">Send request</button>'
-          + '</form></div>';
-        return html(pageShell(session,'request',...counts,body));
-      }
+      if (url.pathname === '/request') return requestPage(url.searchParams.get('success')==='1', '', null, 200);
 
       if (url.pathname === '/profile') {
         const ok      = url.searchParams.get('success')==='1';

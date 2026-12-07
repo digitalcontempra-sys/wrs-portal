@@ -75,6 +75,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 
 .ppl{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--quiet)}
 .ppl div{display:flex;align-items:center;gap:8px;min-width:0}
 .ppl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fl{display:inline-flex;align-items:center;gap:6px;margin-top:10px;font-size:13px;font-weight:600;color:var(--blue-ink,#1D4ED8);text-decoration:none}.fl .ic{width:15px;height:15px}.fl:hover{text-decoration:underline}
 .note{background:var(--paper);border-radius:var(--r-sm);padding:10px 12px;font-size:13px;color:#48484a;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
 .note.open{-webkit-line-clamp:unset;display:block}
 .dts{display:flex;gap:18px;border-top:1px solid var(--line);padding-top:13px;margin-top:auto}

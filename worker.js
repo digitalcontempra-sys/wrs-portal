@@ -59,6 +59,101 @@ async function geoToken(secret, username, list) {
   return toB64url(new Uint8Array(sig));
 }
 
+// src/shared/files.js
+var MAX_FILES = 3;
+var MAX_BYTES = 10 * 1024 * 1024;
+var FILE_ACCEPT = "image/jpeg,image/png,image/webp,application/pdf";
+var TOKEN_RE = /^[A-Za-z0-9_-]{32}$/;
+var b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+var newToken = () => b64url(crypto.getRandomValues(new Uint8Array(24)));
+var filesUrl = (origin, token) => origin + "/f/" + token;
+function sniff(b) {
+  const at = (i, s) => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
+  if (b[0] === 255 && b[1] === 216 && b[2] === 255) return { type: "image/jpeg", ext: "jpg" };
+  if (b[0] === 137 && at(1, "PNG")) return { type: "image/png", ext: "png" };
+  if (at(0, "RIFF") && at(8, "WEBP")) return { type: "image/webp", ext: "webp" };
+  if (at(0, "%PDF-")) return { type: "application/pdf", ext: "pdf" };
+  return null;
+}
+function safeName(name, ext) {
+  const base = String(name || "").replace(/\.[A-Za-z0-9]{1,5}$/, "").replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 50) || "file";
+  return base + "." + ext;
+}
+var pickFiles = (form) => form.getAll("files").filter((f) => f && typeof f === "object" && typeof f.arrayBuffer === "function" && f.size > 0);
+async function saveFiles(bucket, list, owner, kind) {
+  if (!list.length) return { token: "", count: 0 };
+  if (list.length > MAX_FILES) return { error: "You can attach up to " + MAX_FILES + " files." };
+  const checked = [];
+  for (const f of list) {
+    if (f.size > MAX_BYTES) return { error: "Each file must be 10 MB or smaller." };
+    const buf = await f.arrayBuffer();
+    const t = sniff(new Uint8Array(buf.slice(0, 16)));
+    if (!t) return { error: "Only photos (JPG, PNG, WebP) and PDF files can be attached." };
+    checked.push({ buf, t, name: safeName(f.name, t.ext) });
+  }
+  const token = newToken();
+  for (let i = 0; i < checked.length; i++) {
+    const c = checked[i];
+    await bucket.put(token + "/" + (i + 1), c.buf, { httpMetadata: { contentType: c.t.type }, customMetadata: { name: c.name, type: c.t.type, owner: String(owner).slice(0, 80), kind } });
+  }
+  return { token, count: checked.length };
+}
+async function listFiles(bucket, token) {
+  const out = [], res = await bucket.list({ prefix: token + "/", include: ["customMetadata"] });
+  for (const o of res.objects || []) {
+    const m = o.customMetadata || {};
+    out.push({ n: o.key.slice(token.length + 1), name: m.name || "file", type: m.type || "", size: o.size, owner: m.owner || "" });
+  }
+  return out.sort((a, b) => Number(a.n) - Number(b.n));
+}
+async function deleteFiles(bucket, token) {
+  const keys = (await bucket.list({ prefix: token + "/" })).objects.map((o) => o.key);
+  if (keys.length) await bucket.delete(keys);
+  return keys.length;
+}
+var kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+var PAGE_CSS = "body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b1530;color:#1d1d1f}main{max-width:760px;margin:0 auto;padding:28px 16px}.p{background:#fff;border-radius:20px;padding:24px;box-shadow:0 14px 34px rgba(0,0,0,.3)}h1{margin:0 0 4px;font-size:21px}.s{color:#6e6e73;margin:0 0 18px;font-size:13.5px}.f{border-top:1px solid #eceef3;padding:14px 0}.f:first-of-type{border-top:0}.f img{display:block;max-width:100%;max-height:520px;border-radius:12px;margin:8px 0;border:1px solid #e6e8ee}a{color:#1D4ED8;font-weight:600;text-decoration:none}.m{color:#6e6e73;font-size:12.5px}.empty{padding:26px 0;text-align:center;color:#3a3a3c}button{font:inherit;font-weight:600;border:0;border-radius:999px;padding:9px 18px;background:#b42318;color:#fff;cursor:pointer;margin-top:16px}";
+function renderFilesPage(token, files, isAdmin) {
+  const items = files.map((f) => {
+    const href = "/f/" + token + "/" + esc(f.n);
+    return '<div class="f"><a href="' + href + '" target="_blank" rel="noopener">' + esc(f.name) + '</a> <span class="m">' + esc(kb(f.size)) + "</span>" + (f.type.startsWith("image/") ? '<a href="' + href + '" target="_blank" rel="noopener"><img src="' + href + '" alt="' + esc(f.name) + '" loading="lazy"></a>' : "") + "</div>";
+  }).join("");
+  const who = files[0] && files[0].owner ? " Sent by " + esc(files[0].owner) + "." : "";
+  const body = files.length ? '<h1>Attached files</h1><p class="s">' + files.length + (files.length === 1 ? " file." : " files.") + who + " Files are kept for 60 days.</p>" + items + (isAdmin ? '<form method="POST" action="/f/' + token + `/delete" onsubmit="return confirm('Delete these files now? This cannot be undone.')"><button type="submit">Delete these files</button></form>` : "") : '<h1>Attached files</h1><div class="empty">These files are no longer available. Files are kept for 60 days, or they were deleted.</div>';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Attached files</title><style>' + PAGE_CSS + '</style></head><body><main><div class="p">' + body + "</div></main></body></html>";
+}
+async function filesRoute(request, env, url, isAdmin, sameOrigin2) {
+  const m = /^\/f\/([A-Za-z0-9_-]{32})(?:\/(\d|delete))?$/.exec(url.pathname);
+  if (!m || !env.FILES) return new Response("Not found", { status: 404 });
+  const token = m[1], part = m[2];
+  const hdrs = { ...SEC_HEADERS, "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex" };
+  if (part === "delete") {
+    if (request.method !== "POST" || !sameOrigin2(request, url)) return new Response("Forbidden", { status: 403 });
+    if (!await isAdmin()) return new Response("Not allowed", { status: 403 });
+    await deleteFiles(env.FILES, token);
+    return new Response("", { status: 302, headers: { Location: "/f/" + token } });
+  }
+  if (request.method !== "GET") return new Response("Method not allowed", { status: 405 });
+  if (part) {
+    const o = await env.FILES.get(token + "/" + part);
+    if (!o) return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
+    const meta = o.customMetadata || {}, type = o.httpMetadata && o.httpMetadata.contentType || meta.type || "application/octet-stream";
+    return new Response(o.body, { headers: {
+      "Content-Type": type,
+      "Content-Disposition": 'inline; filename="' + String(meta.name || "file").replace(/[^A-Za-z0-9._-]/g, "_") + '"',
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+      "Referrer-Policy": "no-referrer",
+      "Cache-Control": "private, max-age=300",
+      "X-Robots-Tag": "noindex"
+    } });
+  }
+  const files = await listFiles(env.FILES, token);
+  return new Response(renderFilesPage(token, files, files.length ? await isAdmin() : false), { headers: hdrs });
+}
+var UPLOAD_JS = '(function(){var f=document.querySelector("form[data-up]");if(!f)return;var inp=f.querySelector("input[type=file]"),out=f.querySelector(".upl");function names(){out.textContent=inp.files.length?Array.prototype.map.call(inp.files,function(x){return x.name}).join(", "):""}inp.addEventListener("change",function(){if(inp.files.length>3){inp.value="";out.textContent="Up to 3 files.";return}names()});function shrink(file){return new Promise(function(ok){if(!/^image\\/(jpeg|png|webp)$/.test(file.type)||file.size<400000)return ok(file);var im=new Image(),u=URL.createObjectURL(file);im.onload=function(){var s=Math.min(1,1600/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*s);c.height=Math.round(im.height*s);c.getContext("2d").drawImage(im,0,0,c.width,c.height);c.toBlob(function(b){URL.revokeObjectURL(u);ok(b&&b.size<file.size?new File([b],file.name.replace(/\\.\\w+$/,"")+".jpg",{type:"image/jpeg"}):file)},"image/jpeg",0.82)};im.onerror=function(){ok(file)};im.src=u})}f.addEventListener("submit",function(e){if(!inp.files.length||!window.FormData||!window.fetch)return;e.preventDefault();var btn=f.querySelector("button[type=submit]");btn.disabled=true;btn.textContent="Sending...";Promise.all(Array.prototype.map.call(inp.files,shrink)).then(function(list){var fd=new FormData(f);fd.delete("files");list.forEach(function(x){fd.append("files",x,x.name)});return fetch(f.action,{method:"POST",body:fd,credentials:"same-origin"})}).then(function(r){if(r.redirected){location.href=r.url;return}return r.text().then(function(t){document.open();document.write(t);document.close()})}).catch(function(){btn.disabled=false;btn.textContent="Send request";out.textContent="Could not send. Check your connection and try again."})})})();';
+var uploadField = '<label for="fl">Files <span class="opt">(optional, up to 3 photos or PDFs, 10 MB each)</span></label><input id="fl" type="file" name="files" accept="' + FILE_ACCEPT + '" multiple><div class="upl muted" aria-live="polite"></div><script>' + UPLOAD_JS + "<\/script>";
+
 // src/ui/icons.js
 var ICONS = {
   pin: '<path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
@@ -67,6 +162,7 @@ var ICONS = {
   badge: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
   wrench: '<path d="M14.5 6.5a4 4 0 0 0 4.9 4.9L20 12l-3 3-1-1-8.5 8.5a2 2 0 0 1-3-3L13 11l-1-1 3-3z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  clip: '<path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/>',
   minus: '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
   swap: '<path d="M4 9h13l-3-3M20 15H7l3 3"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
@@ -224,6 +320,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 
 .ppl{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--quiet)}
 .ppl div{display:flex;align-items:center;gap:8px;min-width:0}
 .ppl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fl{display:inline-flex;align-items:center;gap:6px;margin-top:10px;font-size:13px;font-weight:600;color:var(--blue-ink,#1D4ED8);text-decoration:none}.fl .ic{width:15px;height:15px}.fl:hover{text-decoration:underline}
 .note{background:var(--paper);border-radius:var(--r-sm);padding:10px 12px;font-size:13px;color:#48484a;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
 .note.open{-webkit-line-clamp:unset;display:block}
 .dts{display:flex;gap:18px;border-top:1px solid var(--line);padding-top:13px;margin-top:auto}
@@ -418,13 +515,13 @@ function renderTempPassword(session, title, username, pw, newCount) {
 }
 function renderMaintInbox(session, rows, filter, counts, note) {
   const f = (key, label) => '<a href="/admin/maintenance?s=' + key + '"' + (filter === key ? ' class="on"' : "") + ">" + label + "</a>";
-  const items = rows.map((r) => '<div class="msg"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b>' + esc(r.username) + '</b> <span class="muted">' + fmtStamp(r.ts) + "</span></div>" + (r.status === "new" ? '<span class="chip warn">New</span>' : '<span class="chip ok">Resolved ' + fmtStamp(r.resolved_at) + "</span>") + "</div>" + (r.address ? '<div style="margin-top:6px"><span class="muted">Address:</span> ' + esc(r.address) + "</div>" : "") + '<div style="margin:6px 0 10px;white-space:pre-wrap">' + esc(r.message) + '</div><form method="POST" action="/admin/maintenance/' + r.id + "/" + (r.status === "new" ? "resolve" : "reopen") + '"><button class="btn ghost sm" type="submit">' + (r.status === "new" ? "Mark resolved" : "Reopen") + "</button></form></div>").join("") || '<div class="empty" style="box-shadow:none;padding:30px 0"><h3>Nothing here</h3><p>Maintenance requests from realtors will show up in this list.</p></div>';
+  const items = rows.map((r) => '<div class="msg"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b>' + esc(r.username) + '</b> <span class="muted">' + fmtStamp(r.ts) + "</span></div>" + (r.status === "new" ? '<span class="chip warn">New</span>' : '<span class="chip ok">Resolved ' + fmtStamp(r.resolved_at) + "</span>") + "</div>" + (r.address ? '<div style="margin-top:6px"><span class="muted">Address:</span> ' + esc(r.address) + "</div>" : "") + '<div style="margin:6px 0 10px;white-space:pre-wrap">' + esc(r.message) + "</div>" + (r.files && TOKEN_RE.test(r.files) ? '<div style="margin:0 0 10px"><a href="/f/' + r.files + '" target="_blank" rel="noopener">Attached files</a></div>' : "") + '<form method="POST" action="/admin/maintenance/' + r.id + "/" + (r.status === "new" ? "resolve" : "reopen") + '"><button class="btn ghost sm" type="submit">' + (r.status === "new" ? "Mark resolved" : "Reopen") + "</button></form></div>").join("") || '<div class="empty" style="box-shadow:none;padding:30px 0"><h3>Nothing here</h3><p>Maintenance requests from realtors will show up in this list.</p></div>';
   const body = '<div class="panel wide">' + noteHTML("ok", note) + '<h2>Maintenance requests</h2><div class="sub">Sent by realtors from their portal.</div><nav class="atabs">' + f("new", "New (" + counts.new + ")") + f("resolved", "Resolved (" + counts.resolved + ")") + f("all", "All") + "</nav>" + items + "</div>";
   return adminShell(session, "maint", body, counts.new);
 }
-function renderMaintForm(session, ok, err, form) {
+function renderMaintForm(session, ok, err, form, withFiles) {
   form = form || {};
-  const body = '<div class="panel">' + (ok ? noteHTML("ok", "Request sent. We will take care of it.") : "") + noteHTML("err", err) + '<h2>Request maintenance</h2><div class="sub">Sending as <b>' + esc(session.username) + "</b> &middot; " + esc(session.office) + '</div><form method="POST" action="/maintenance"><label for="ma">Address <span class="opt">(optional)</span></label><input id="ma" name="address" maxlength="200" placeholder="e.g. 123 Main Street" value="' + esc(form.address || "") + '"><label for="mm">What needs attention?</label><textarea id="mm" name="message" rows="5" maxlength="1000" required style="resize:vertical" placeholder="Tell us what is wrong with the sign or post">' + esc(form.message || "") + '</textarea><button class="btn block" type="submit">Send request</button></form></div>';
+  const body = '<div class="panel">' + (ok ? noteHTML("ok", "Request sent. We will take care of it.") : "") + noteHTML("err", err) + '<h2>Request maintenance</h2><div class="sub">Sending as <b>' + esc(session.username) + "</b> &middot; " + esc(session.office) + '</div><form method="POST" action="/maintenance"' + (withFiles ? ' enctype="multipart/form-data" data-up' : "") + '><label for="ma">Address <span class="opt">(optional)</span></label><input id="ma" name="address" maxlength="200" placeholder="e.g. 123 Main Street" value="' + esc(form.address || "") + '"><label for="mm">What needs attention?</label><textarea id="mm" name="message" rows="5" maxlength="1000" required style="resize:vertical" placeholder="Tell us what is wrong with the sign or post">' + esc(form.message || "") + "</textarea>" + (withFiles ? uploadField : "") + '<button class="btn block" type="submit">Send request</button></form></div>';
   return pageShell(session, "maintenance", 0, 0, 0, body);
 }
 
@@ -535,8 +632,8 @@ var SVC_COLORS = {
 // src/shared/sheets.js
 async function getGoogleToken(privateKeyB64) {
   const now = Math.floor(Date.now() / 1e3);
-  const b64url = (obj) => btoa(JSON.stringify(obj)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-  const unsigned = `${b64url({ alg: "RS256", typ: "JWT" })}.${b64url({
+  const b64url2 = (obj) => btoa(JSON.stringify(obj)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+  const unsigned = `${b64url2({ alg: "RS256", typ: "JWT" })}.${b64url2({
     iss: SERVICE_ACCOUNT_EMAIL,
     scope: "https://www.googleapis.com/auth/spreadsheets",
     aud: "https://oauth2.googleapis.com/token",
@@ -564,7 +661,7 @@ async function getSheetData(token, sheetName) {
   return data.values || [];
 }
 async function appendRow(token, values) {
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/Infinity%20List!A:M:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/Infinity%20List!A:O:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
   const res = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -1118,14 +1215,19 @@ async function adminRoutes(request, env, ctx, url, sess, DB) {
   const path = url.pathname;
   const newCount = async () => (await DB.prepare("SELECT COUNT(*) AS n FROM maintenance_requests WHERE status = 'new'").bind().first()).n;
   if (path === "/maintenance") {
-    if (!post) return html(renderMaintForm(session, url.searchParams.get("success") === "1", ""));
+    const withFiles = !!env.FILES;
+    if (!post) return html(renderMaintForm(session, url.searchParams.get("success") === "1", "", null, withFiles));
     const f = await request.formData();
     const address = String(f.get("address") || "").trim().slice(0, 200), message = String(f.get("message") || "").trim().slice(0, 1e3);
-    if (!message) return html(renderMaintForm(session, false, "Please describe what needs attention.", { address }), 400);
+    if (!message) return html(renderMaintForm(session, false, "Please describe what needs attention.", { address }, withFiles), 400);
     const recent = (await DB.prepare("SELECT COUNT(*) AS n FROM maintenance_requests WHERE user_id = ?1 AND ts > datetime('now','-1 hour')").bind(me.id).first()).n;
-    if (recent >= 10) return html(renderMaintForm(session, false, "Too many requests in the last hour. Please try again later.", { address, message }), 429);
-    await DB.prepare("INSERT INTO maintenance_requests (user_id, username, address, message) VALUES (?1, ?2, ?3, ?4)").bind(me.id, me.username, address, message).run();
-    audit(DB, ctx, me, "maintenance_sent", address);
+    if (recent >= 10) return html(renderMaintForm(session, false, "Too many requests in the last hour. Please try again later.", { address, message }, withFiles), 429);
+    const picked = withFiles ? pickFiles(f) : [];
+    const saved = picked.length ? await saveFiles(env.FILES, picked, me.username, "maintenance") : { token: "" };
+    if (saved.error) return html(renderMaintForm(session, false, saved.error, { address, message }, withFiles), 400);
+    if (saved.token) await DB.prepare("INSERT INTO maintenance_requests (user_id, username, address, message, files) VALUES (?1, ?2, ?3, ?4, ?5)").bind(me.id, me.username, address, message, saved.token).run();
+    else await DB.prepare("INSERT INTO maintenance_requests (user_id, username, address, message) VALUES (?1, ?2, ?3, ?4)").bind(me.id, me.username, address, message).run();
+    audit(DB, ctx, me, "maintenance_sent", address + (saved.count ? " | " + saved.count + " file(s)" : ""));
     return redir("/maintenance?success=1");
   }
   if (me.role !== "admin") return new Response("Not allowed", { status: 403 });
@@ -2146,6 +2248,7 @@ function card(r){
     +'<div class="ad">'+E(r.address)+'</div>'
     +'<div class="ppl"><div>'+ic("user")+'<span>'+E(r.agent)+'</span></div><div>'+ic("building")+'<span>'+E(r.office)+'</span></div></div>'
     +(r.additional?'<div class="note" title="Show all">'+E(r.additional)+'</div>':"")
+    +(/^https?:[/][/][^ "<>]+[/]f[/][A-Za-z0-9_-]{32}$/.test(r.files||"")?'<a class="fl" href="'+E(r.files)+'" target="_blank" rel="noopener">'+ic("clip")+'Attached files</a>':"")
     +'<div class="dts"><div>'+ic("calendar")+'<span>Requested<b>'+E(fmt(r.date))+'</b></span></div>'+done+'</div>'
     +'</article>';
 }
@@ -2281,6 +2384,19 @@ var index_default = {
         "Cache-Control": "public, max-age=31536000, immutable",
         "X-Content-Type-Options": "nosniff"
       } });
+    }
+    if (url.pathname.startsWith("/f/")) {
+      const isAdmin = async () => {
+        if (!DB || !sessionUser) return false;
+        const u = await dbUser(DB, sessionUser);
+        return !!(u && u.active && u.role === "admin" && u.session_version === sess.v);
+      };
+      try {
+        return await filesRoute(request, env, url, isAdmin, sameOrigin);
+      } catch (err) {
+        console.error("wrs-portal files error:", err && err.stack ? err.stack : err);
+        return new Response("Something went wrong. Please try again in a moment.", { status: 500 });
+      }
     }
     if (url.pathname === "/geo" && request.method === "POST") {
       if (!sessionUser) return new Response("[]", { status: 401, headers: { "Content-Type": "application/json" } });
@@ -2449,16 +2565,28 @@ var index_default = {
       const qCount = withStatus.filter((r) => r._status === "queue").length;
       const oCount = withStatus.filter((r) => r._status === "onsite").length;
       const onsiteRows = activeRows.filter((r) => r._status === "onsite");
+      const counts = [qCount, oCount, historyRows.length];
+      const requestPage = (ok, err, form, status) => {
+        const succ = ok ? '<div class="notice ok" role="status">' + icon("check") + "<span>Request sent. It now appears in your queue.</span></div>" : "";
+        const bad = err ? '<div class="notice err" role="alert">' + icon("alert") + "<span>" + esc(err) + "</span></div>" : "";
+        form = form || {};
+        const opts = SERVICES.map((s) => "<option" + (form.service === s ? " selected" : "") + ">" + esc(s) + "</option>").join("");
+        const body = '<div class="panel">' + succ + bad + '<h2>New service request</h2><div class="sub">Sending as <b>' + esc(session.username) + "</b> &middot; " + esc(session.office) + '</div><form method="POST" action="/submit"' + (env.FILES ? ' enctype="multipart/form-data" data-up' : "") + '><label for="svc">Service</label><select id="svc" name="service" required><option value="">Choose a service</option>' + opts + '</select><label for="adr">Address</label><input id="adr" type="text" name="address" placeholder="e.g. 123 Main Street" maxlength="200" value="' + esc(form.address || "") + '" required /><label for="ins">Instructions <span class="opt">(optional)</span></label><textarea id="ins" name="instructions" placeholder="Gate code, placement, anything we should know" rows="4" maxlength="1000" style="resize:vertical">' + esc(form.instructions || "") + "</textarea>" + (env.FILES ? uploadField : "") + '<button class="btn block" type="submit">Send request</button></form></div>';
+        return html(pageShell(session, "request", ...counts, body), status);
+      };
       if (url.pathname === "/submit" && request.method === "POST") {
         const body = await request.formData();
         const service = (body.get("service") || "").trim();
         const address = (body.get("address") || "").trim().slice(0, 200);
         const instructions = (body.get("instructions") || "").trim().slice(0, 1e3);
         if (!SERVICES.includes(service) || !address) return new Response("", { status: 302, headers: { Location: "/request" } });
+        const picked = env.FILES ? pickFiles(body) : [];
+        const saved = picked.length ? await saveFiles(env.FILES, picked, session.username, "request") : { token: "", count: 0 };
+        if (saved.error) return requestPage(false, saved.error, { service, address, instructions }, 400);
         const token = await getGoogleToken(privateKeyB64);
-        await appendRow(token, [today(), "", "", "", safeCell(address), service, safeCell(session.username), safeCell(session.office), safeCell(instructions), "", "", "", "Portal"]);
+        await appendRow(token, [today(), "", "", "", safeCell(address), service, safeCell(session.username), safeCell(session.office), safeCell(instructions), "", "", "", "Portal", "", saved.token ? filesUrl(url.origin, saved.token) : ""]);
         await KV.delete(SHEET_KEY);
-        if (DB) audit(DB, ctx, current, "request_sent", service + " | " + address);
+        if (DB) audit(DB, ctx, current, "request_sent", service + " | " + address + (saved.count ? " | " + saved.count + " file(s)" : ""));
         return new Response("", { status: 302, headers: { Location: "/request?success=1" } });
       }
       if (url.pathname === "/profile" && request.method === "POST") {
@@ -2500,7 +2628,6 @@ var index_default = {
         await KV.delete(SHEET_KEY);
         return new Response("", { status: 302, headers: { Location: "/profile?success=1" } });
       }
-      const counts = [qCount, oCount, historyRows.length];
       if (url.pathname === "/") {
         return html(pageShell(session, "active", ...counts, ordersBody(activeRows, "active")));
       }
@@ -2514,13 +2641,7 @@ var index_default = {
       if (url.pathname === "/history") {
         return html(pageShell(session, "history", ...counts, ordersBody(historyRows, "history")));
       }
-      if (url.pathname === "/request") {
-        const ok = url.searchParams.get("success") === "1";
-        const succ = ok ? '<div class="notice ok" role="status">' + icon("check") + "<span>Request sent. It now appears in your queue.</span></div>" : "";
-        const opts = SERVICES.map((s) => "<option>" + esc(s) + "</option>").join("");
-        const body = '<div class="panel">' + succ + '<h2>New service request</h2><div class="sub">Sending as <b>' + esc(session.username) + "</b> &middot; " + esc(session.office) + '</div><form method="POST" action="/submit"><label for="svc">Service</label><select id="svc" name="service" required><option value="">Choose a service</option>' + opts + '</select><label for="adr">Address</label><input id="adr" type="text" name="address" placeholder="e.g. 123 Main Street" maxlength="200" required /><label for="ins">Instructions <span class="opt">(optional)</span></label><textarea id="ins" name="instructions" placeholder="Gate code, placement, anything we should know" rows="4" maxlength="1000" style="resize:vertical"></textarea><button class="btn block" type="submit">Send request</button></form></div>';
-        return html(pageShell(session, "request", ...counts, body));
-      }
+      if (url.pathname === "/request") return requestPage(url.searchParams.get("success") === "1", "", null, 200);
       if (url.pathname === "/profile") {
         const ok = url.searchParams.get("success") === "1";
         const errCode = url.searchParams.get("error") || "";
