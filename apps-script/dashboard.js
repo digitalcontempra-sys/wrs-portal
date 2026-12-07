@@ -82,6 +82,16 @@ function analyze_(rows, today) {
   Array.from(svc30.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 8).forEach(function (e) { add('service30', e[0], e[1]); });
   const bySvc = new Map(); onsite.forEach(function (i) { const s = String(rows[i].service || '').trim() || '(none)'; bySvc.set(s, (bySvc.get(s) || 0) + 1); });
   bySvc.forEach(function (n, s) { add('onsite_service', s, n); });
+  // Age of on-site signs by service: five bucket counts (value + extra1..4, same buckets as above) and the median age
+  const ageSvc = new Map();
+  onsite.forEach(function (i) {
+    if (age[i] === null) return;
+    const s = String(rows[i].service || '').trim() || '(none)';
+    let e = ageSvc.get(s); if (!e) ageSvc.set(s, e = {b: BUCKETS.map(function () { return 0; }), ages: []});
+    BUCKETS.forEach(function (b, j) { if (age[i] >= b[1] && age[i] <= b[2]) e.b[j]++; });
+    e.ages.push(age[i]);
+  });
+  ageSvc.forEach(function (e, s) { add('onsite_age_service', s, e.b[0], e.b[1], e.b[2], e.b[3], e.b[4]); add('onsite_service_med', s, median_(e.ages)); });
   top(agents).forEach(function (a, i) { add('top_agent', i + 1, a.name, a.n, bestOffice(a.off), a.old); });
   top(offices).forEach(function (o, i) { add('top_office', i + 1, o.name, o.n, o.ag.size, o.old); });
   // Lists for the "Needs attention" tabs (10 each, oldest first). Rows: kind, rank, address, agent, service, days, office

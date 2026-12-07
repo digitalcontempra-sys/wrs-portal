@@ -75,6 +75,14 @@ t('apps script: only wrsRefreshDashboard and wrsInstallTrigger are global (canno
   assert.deepEqual(mine.sort(), ['wrsInstallTrigger', 'wrsRefreshDashboard']);
   assert.throws(() => runScript(rows, {missingTabs: ['DASHBOARD']}).run(), /Missing tab "DASHBOARD"/);
 });
+t('apps script: age of on-site signs by service (five buckets + median) for the "Signs on site by service" card', () => {
+  const s = runScript(rows); s.run();
+  const d = s.tabs.get('DASHBOARD').data;
+  const row = d.filter(r => r[0] === 'onsite_age_service').find(r => r[1] === 'For Sale');
+  assert.ok(row); assert.equal([row[2], row[3], row[4], row[5], row[6]].reduce((a, b) => a + Number(b), 0), 2); // 3 on-site For Sale signs, one has an impossible date (2206) and is left out of the ages
+  assert.equal(Number(row[6]) >= 1, true);                                                                   // the Jan 2025 sign is over a year old
+  const med = d.find(r => r[0] === 'onsite_service_med' && r[1] === 'For Sale'); assert.ok(med && Number(med[2]) > 0);
+});
 // ── map: geocoding into GEO and counting signs per community area ──
 const GH = ['key', 'address', 'lat', 'lng', 'locality', 'status', 'calls', 'when'];
 const geoRows = [HDR,
