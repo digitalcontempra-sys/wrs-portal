@@ -1,3 +1,4 @@
+import { AREA_IDS, AREA_NAMES, areaColor, areaMap } from './areamap.js';
 import { CACHE_TTL, SHEET_ID } from '../config.js';
 import { getGoogleToken } from '../shared/sheets.js';
 import { esc } from '../shared/security.js';
@@ -24,7 +25,7 @@ export function isoDay(v) {
 
 export function parseDashboard(rows) {
   if (!rows || rows.length < 2) return null;
-  const d = {meta: {}, kpi: {}, buckets: [], weekly: [], service30: [], onsiteService: [], topAgents: [], topOffices: [], attn: {queue: [], remove: [], old: []}};
+  const d = {meta: {}, kpi: {}, buckets: [], weekly: [], service30: [], onsiteService: [], topAgents: [], topOffices: [], attn: {queue: [], remove: [], old: []}, areas: {}, areaOther: 0, geo: null};
   for (const r of rows.slice(1)) {
     const [kind, key, value, e1, e2, e3, e4] = r.map(x => (x == null ? '' : String(x)));
     if (kind === 'meta') d.meta[key] = value;
@@ -35,6 +36,8 @@ export function parseDashboard(rows) {
     else if (kind === 'onsite_service') d.onsiteService.push({label: key, n: num(value)});
     else if (kind === 'top_agent') d.topAgents.push({name: value, n: num(e1), office: e2, oldest: num(e3)});
     else if (kind === 'top_office') d.topOffices.push({name: value, n: num(e1), agents: num(e2), oldest: num(e3)});
+    else if (kind === 'area') { if (key === 'other') d.areaOther = num(value); else d.areas[key] = num(value); d.geo = d.geo || {}; }
+    else if (kind === 'geo') { d.geo = d.geo || {}; d.geo[key] = num(value); }
     else if (kind === 'attn_queue' || kind === 'attn_remove' || kind === 'attn_old') d.attn[kind.slice(5)].push({address: value, agent: e1, service: e2, days: e3 === '' ? null : num(e3), office: e4});
   }
   return d.kpi.onsite_total === undefined ? null : d;
@@ -153,6 +156,15 @@ a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),
 .chart{width:100%;height:auto;display:block}
 .ax{font-size:11px;fill:#6e6e73}.vl{font-size:12.5px;font-weight:700;fill:#1d1d1f}
 .donut{width:190px;height:190px;flex:none}.dbig{font-size:30px;font-weight:700;fill:#1d1d1f}.dsm{font-size:11.5px;fill:#6e6e73}
+.mapc{display:grid;grid-template-columns:minmax(0,600px) minmax(0,1fr);gap:30px;align-items:start}
+.mapw{order:1}.mapt{order:2}
+.amap{width:100%;height:auto;display:block;font-family:inherit}
+.arl{margin-top:12px}
+.ar{display:grid;grid-template-columns:14px minmax(0,1fr) auto 42px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid #EEF0F4;font-size:14px}
+.ar i{width:14px;height:14px;border-radius:4px}.ar.sur i{background:repeating-linear-gradient(45deg,#D9DEE8 0 3px,#fff 3px 6px);border:1px solid #C9D0DE}
+.ar span small{display:block;font-size:12px;color:#6b7280;font-weight:400}.ar b{font-weight:700}.ar em{font-style:normal;color:#6b7280;text-align:right}
+.mapnote{margin:10px 0 0;padding:10px 12px;border-radius:12px;background:#FFF7E0;color:#6B4A00;font-size:13px;line-height:1.45}
+@media(max-width:1000px){.mapc{grid-template-columns:minmax(0,1fr)}}
 .splitw{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
 .leg{display:grid;gap:8px;flex:1;min-width:170px}
 .leg div{display:grid;grid-template-columns:12px 1fr auto 40px;gap:9px;align-items:center;font-size:13.5px}
@@ -235,7 +247,23 @@ export function renderDashboard(session, cache, stats, nowMs) {
   const maxA = Math.max(1, ...d.topAgents.map(a => a.n)), maxO = Math.max(1, ...d.topOffices.map(o => o.n));
   const bar = (n, max) => '<span class="mini" style="width:' + Math.max(3, Math.round(n / max * 70)) + 'px"></span>';
 
+    // Map of Winnipeg by community area. Colours only tell neighbours apart; every number is printed.
+  let mapCard;
+  if (!d.geo) {
+    mapCard = '<section class="card"><h3>Signs on site by area</h3><p class="sub">Not set up yet. In the Sheet, create an empty tab named <b>GEO</b>, then run <b>wrsRefreshDashboard</b> once in Apps Script and accept the new Maps permission. The map fills in over a few days.</p></section>';
+  } else {
+    const counts = AREA_IDS.map(id => d.areas[id] || 0), placed = counts.reduce((a, b) => a + b, 0) + d.areaOther;
+    const g = d.geo, total = (g.located || 0) + (g.unplaced || 0) + (g.pending || 0);
+    const rows = counts.map((n, i) => ({i, n})).sort((a, b) => b.n - a.n).map(r => '<div class="ar"><i style="background:' + areaColor(r.i) + '"></i><span>' + esc(AREA_NAMES[r.i]) + '</span><b>' + fmt(r.n) + '</b><em>' + share(r.n, placed) + '%</em></div>').join('')
+      + '<div class="ar sur"><i></i><span>Surroundings<small>Headingley, East and West St. Paul, Oakbank, Lorette and other towns</small></span><b>' + fmt(d.areaOther) + '</b><em>' + share(d.areaOther, placed) + '%</em></div>';
+    const notes = (g.pending ? '<div class="mapnote"><b>Mapping in progress.</b> ' + fmt(g.located) + ' of ' + fmt(total) + ' signs located. Google allows about 1,000 address lookups a day, so the rest arrive over the next days.</div>' : '')
+      + (g.unplaced ? '<div class="mapnote">' + fmt(g.unplaced) + ' signs could not be placed (street not found or too vague). They are not counted in any area. You can fix an address by hand in the GEO tab.</div>' : '');
+    mapCard = '<section class="card mapc" aria-label="Signs on site by area"><div class="mapt"><h3>Signs on site by area</h3><p class="sub">Winnipeg\'s twelve community areas. Percent of the signs located so far.</p>' + notes + '<div class="arl">' + rows + '</div></div>'
+      + '<div class="mapw">' + areaMap(counts, placed) + '</div></section>';
+  }
+
   const main = '<div class="main-col">'
+    + mapCard
     + '<div class="g"><section class="card c7"><h3>Requests per week</h3><p class="sub">New orders entered in the Sheet. The lighter column is the week in progress.</p>' + columnChart(weeks, 'requests') + '</section>'
     + '<section class="card c5"><h3>Requests by service</h3><p class="sub">Last 30 days, share of all requests.</p>' + serviceBars(d.service30.map(x => ({label: x.label, n: x.n, color: svcColor(x.label)})), k.requests_30d) + '</section></div>'
     + '<div class="g"><section class="card c6"><h3>How long signs have been on site</h3><p class="sub">Median ' + fmt(k.onsite_median_days) + ' days, oldest ' + fmt(k.onsite_oldest_days) + ' days. Darker means older.</p>'

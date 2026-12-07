@@ -71,8 +71,64 @@ t('apps script: never writes to Infinity List; trigger is installed once, every 
 });
 t('apps script: only wrsRefreshDashboard and wrsInstallTrigger are global (cannot clash with the form code); missing tab gives a clear error', () => {
   const s = runScript(rows);
-  const mine = Object.keys(s.ctx).filter(k => !['SpreadsheetApp', 'Utilities', 'LockService', 'ScriptApp', 'console', 'Date', 'Math', 'Intl', 'JSON', 'Map', 'Set', 'Array', 'Object', 'String', 'Number', 'RegExp', 'Error', 'isNaN'].includes(k));
+  const mine = Object.keys(s.ctx).filter(k => !['SpreadsheetApp', 'Maps', '__clock', 'Utilities', 'LockService', 'ScriptApp', 'console', 'Date', 'Math', 'Intl', 'JSON', 'Map', 'Set', 'Array', 'Object', 'String', 'Number', 'RegExp', 'Error', 'isNaN'].includes(k));
   assert.deepEqual(mine.sort(), ['wrsInstallTrigger', 'wrsRefreshDashboard']);
   assert.throws(() => runScript(rows, {missingTabs: ['DASHBOARD']}).run(), /Missing tab "DASHBOARD"/);
 });
+// ── map: geocoding into GEO and counting signs per community area ──
+const GH = ['key', 'address', 'lat', 'lng', 'locality', 'status', 'calls', 'when'];
+const geoRows = [HDR,
+  R('Nov 1, 2026', 'NOV 3-RP', '1 Main St', 'For Sale', 'A', 'X'),
+  R('Nov 2, 2026', 'NOV 3-RP', '2 Oaks Ave', 'For Sale', 'B', 'X'),
+  R('Nov 3, 2026', 'NOV 3-RP', '3 Paul Rd', 'For Sale', 'C', 'X'),
+  R('Nov 4, 2026', 'NOV 3-RP', '4 Nowhere St', 'For Sale', 'D', 'X'),
+  R('Nov 5, 2026', 'NOV 3-RP', '5 Vague St', 'For Sale', 'E', 'X'),
+  R('Nov 6, 2026', 'NOV 3-RP', '3 Paul Rd', 'For Rent', 'C', 'X'),
+];
+const ok = (lat, lng, loc, type = 'ROOFTOP') => ({status: 'OK', results: [{geometry: {location: {lat, lng}, location_type: type}, address_components: [{long_name: loc, types: ['locality']}]}]});
+const fakeMaps = q => {
+  if (q.startsWith('1 ')) return ok(49.8955, -97.1385, 'Winnipeg');          // Downtown
+  if (q.startsWith('2 ')) return ok(50.0096, -97.1142, 'Winnipeg');          // Seven Oaks
+  if (q.startsWith('3 ')) return ok(49.99, -97.03, 'East St. Paul');         // inside River East's outline but a different town
+  if (q.startsWith('5 ')) return ok(49.9, -97.1, 'Winnipeg', 'APPROXIMATE'); // only "somewhere in the city"
+  return {status: 'ZERO_RESULTS', results: []};
+};
+const areaOfDash = s => Object.fromEntries(s.tabs.get('DASHBOARD').data.filter(r => r[0] === 'area' || r[0] === 'geo').map(r => [r[1], r[2]]));
+
+t('map: addresses are geocoded once, saved in GEO, and signs are counted per area (other towns and vague matches are not forced into an area)', () => {
+  const s = runScript(geoRows, {maps: fakeMaps}); const out = s.run();
+  const g = s.tabs.get('GEO').data;
+  assert.deepEqual(g[0], GH); assert.equal(g.length, 1 + 5);                 // 5 unique addresses
+  assert.equal(g.find(r => r[0] === '3 paul rd')[4], 'East St. Paul'); assert.equal(g.find(r => r[0] === '4 nowhere st')[5], 'none'); assert.equal(g.find(r => r[0] === '5 vague st')[5], 'none');
+  const a = areaOfDash(s);
+  assert.equal(a.W11, 1); assert.equal(a.W08, 1); assert.equal(a.other, 2);   // both "3 Paul Rd" signs count as surroundings
+  assert.equal(a.located, 4); assert.equal(a.unplaced, 2); assert.equal(a.pending, 0);
+  assert.equal(out.map.unplaced, 2);
+  const before = s.calls.length; s.run();
+  assert.equal(s.calls.length, before);                                      // nothing is asked twice, not even the failures
+  assert.equal(s.tabs.get('GEO').data.length, 6);
+});
+t('map: a row fixed by hand in GEO is used as it is (no Google call)', () => {
+  const s = runScript(geoRows, {maps: fakeMaps, existingTabs: {GEO: [GH, ['4 nowhere st', '4 Nowhere St', 49.8955, -97.1385, 'Winnipeg', 'ok', 0, '2026-12-01 10:00']]}});
+  s.run();
+  assert.ok(!s.calls.some(q => q.startsWith('4 '))); assert.equal(areaOfDash(s).W11, 2);
+});
+t('map: the daily call limit and the time budget stop the batch, the rest waits; the dashboard is still written', () => {
+  const s = runScript(geoRows, {maps: fakeMaps, dailyCalls: 2}); const out = s.run();
+  assert.equal(s.tabs.get('GEO').data.length, 1 + 2); assert.equal(areaOfDash(s).pending, 4); assert.equal(out.map.stop, 'daily limit'); // 4 signs still wait
+  assert.equal(s.tabs.get('DASHBOARD').data.filter(r => r[0] === 'kpi').length > 5, true);
+  let c = 0; const slow = runScript(geoRows, {maps: fakeMaps, clock: () => (c += 60000)}); slow.run();
+  assert.equal(slow.tabs.get('GEO').data.length, 1 + 1);                     // 100 s budget, the clock jumps 60 s per look: one address fits
+});
+t('map: quota error or missing Maps permission never breaks the refresh and stores nothing for the failed address', () => {
+  const q = runScript(geoRows, {maps: () => ({status: 'OVER_QUERY_LIMIT'})}); const o = q.run();
+  assert.equal(q.tabs.get('GEO').data.length, 1); assert.equal(o.map.stop, 'quota'); assert.equal(areaOfDash(q).pending, 6);
+  const n = runScript(geoRows); const o2 = n.run();                           // Maps throws "Authorization is required"
+  assert.match(o2.map.stop, /Authorization/); assert.equal(n.tabs.get('DASHBOARD').data.filter(r => r[0] === 'kpi').length > 5, true);
+});
+t('map: without a GEO tab nothing about the map is written and the refresh still works', () => {
+  const s = runScript(geoRows, {maps: fakeMaps, missingTabs: ['GEO']}); const out = s.run();
+  assert.equal(out.map, null); assert.ok(!s.tabs.get('DASHBOARD').data.some(r => r[0] === 'area'));
+});
+
 console.log(`\n${passed} apps script tests passed`);
