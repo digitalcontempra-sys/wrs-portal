@@ -1,6 +1,7 @@
 import { esc } from '../shared/security.js';
 import { icon } from '../ui/icons.js';
 import { pageShell } from '../ui/layout.js';
+import { adminShell } from './shell.js';
 
 export const TEMP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
 export function tempPassword() {
@@ -36,12 +37,6 @@ export const ADMIN_MSGS = {
   resolved: 'Marked as resolved.', reopened: 'Reopened.',
 };
 
-export function adminTabs(on, newCount) {
-  return '<nav class="atabs" aria-label="Admin sections">'
-    + '<a href="/admin"' + (on === 'dash' ? ' class="on" aria-current="page"' : '') + '>Dashboard</a>'
-    + '<a href="/admin/users"' + (on === 'users' ? ' class="on" aria-current="page"' : '') + '>Users</a>'
-    + '<a href="/admin/maintenance"' + (on === 'maint' ? ' class="on" aria-current="page"' : '') + '>Maintenance' + (newCount ? ' (' + newCount + ')' : '') + '</a></nav>';
-}
 export const noteHTML = (kind, text) => text ? '<div class="notice ' + kind + '" role="' + (kind === 'err' ? 'alert' : 'status') + '">' + icon(kind === 'err' ? 'alert' : 'check') + '<span>' + esc(text) + '</span></div>' : '';
 
 export function userStatusChip(u) {
@@ -61,7 +56,7 @@ export function renderAdminUsers(session, users, aliasMap, q, newCount, note, er
       + '<td>' + fmtStamp(u.last_login_at) + '</td><td>' + (u.login_count || 0) + '</td>'
       + '<td><a class="btn ghost sm" href="/admin/users/' + u.id + '">Edit</a></td></tr>';
   }).join('') || '<tr><td colspan="7" class="muted">No users match.</td></tr>';
-  const body = '<div class="panel wide">' + adminTabs('users', newCount) + noteHTML('ok', note) + noteHTML('err', err)
+  const body = '<div class="panel wide">' + noteHTML('ok', note) + noteHTML('err', err)
     + '<h2>Users</h2><div class="sub">' + users.length + ' shown. Realtors sign in with the name below.</div>'
     + '<details class="newu panel" style="max-width:none;box-shadow:none;border:1px solid var(--line);margin:0 0 18px"' + (err && form.username !== undefined ? ' open' : '') + '><summary>New user</summary>'
     + '<form method="POST" action="/admin/users/create"><div class="grid2">'
@@ -73,7 +68,7 @@ export function renderAdminUsers(session, users, aliasMap, q, newCount, note, er
     + '<button class="btn" type="submit">Create user and show temporary password</button></form></details>'
     + '<form class="searchrow" method="GET" action="/admin/users"><input type="search" name="q" placeholder="Search name, office or Sheet name" value="' + esc(q) + '" aria-label="Search users"><button class="btn dark" type="submit">Search</button></form>'
     + '<div class="tblwrap"><table class="tbl"><thead><tr><th>Name</th><th>Office</th><th>Sheet name</th><th>Status</th><th>Last access</th><th>Logins</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
-  return pageShell(session, 'admin', 0, 0, 0, body);
+  return adminShell(session, 'users', body, newCount);
 }
 
 export function renderAdminUserEdit(session, u, aliases, isSelf, newCount, note, err) {
@@ -92,7 +87,7 @@ export function renderAdminUserEdit(session, u, aliases, isSelf, newCount, note,
         + '<form class="inl" method="POST" action="/admin/users/' + u.id + '/reset" onsubmit="return confirm(\'Create a new temporary password? Their current password and open sessions stop working.\')"><button class="btn ghost" type="submit">Reset password</button></form>'
         + '<form class="inl" method="POST" action="/admin/users/' + u.id + '/active"' + (u.active ? ' onsubmit="return confirm(\'Deactivate this user? They will not be able to sign in.\')"' : '') + '><input type="hidden" name="to" value="' + (u.active ? '0' : '1') + '"><button class="btn ' + (u.active ? 'danger' : '') + '" type="submit">' + (u.active ? 'Deactivate' : 'Reactivate') + '</button></form></div>')
     + '</div>';
-  return pageShell(session, 'admin', 0, 0, 0, body);
+  return adminShell(session, 'users', body, newCount);
 }
 
 export function renderTempPassword(session, title, username, pw, newCount) {
@@ -101,7 +96,7 @@ export function renderTempPassword(session, title, username, pw, newCount) {
     + '<div class="pw">' + esc(pw) + '</div>'
     + '<p class="muted" style="margin-bottom:18px">They will be asked to choose their own password the first time they sign in.</p>'
     + '<a class="btn block dark" href="/admin/users">Back to users</a></div>';
-  return pageShell(session, 'admin', 0, 0, 0, body);
+  return adminShell(session, 'users', body, newCount);
 }
 
 export function renderMaintInbox(session, rows, filter, counts, note) {
@@ -112,10 +107,10 @@ export function renderMaintInbox(session, rows, filter, counts, note) {
     + '<div style="margin:6px 0 10px;white-space:pre-wrap">' + esc(r.message) + '</div>'
     + '<form method="POST" action="/admin/maintenance/' + r.id + '/' + (r.status === 'new' ? 'resolve' : 'reopen') + '"><button class="btn ghost sm" type="submit">' + (r.status === 'new' ? 'Mark resolved' : 'Reopen') + '</button></form></div>').join('')
     || '<div class="empty" style="box-shadow:none;padding:30px 0"><h3>Nothing here</h3><p>Maintenance requests from realtors will show up in this list.</p></div>';
-  const body = '<div class="panel wide">' + adminTabs('maint', counts.new) + noteHTML('ok', note)
+  const body = '<div class="panel wide">' + noteHTML('ok', note)
     + '<h2>Maintenance requests</h2><div class="sub">Sent by realtors from their portal.</div>'
     + '<nav class="atabs">' + f('new', 'New (' + counts.new + ')') + f('resolved', 'Resolved (' + counts.resolved + ')') + f('all', 'All') + '</nav>' + items + '</div>';
-  return pageShell(session, 'admin', 0, 0, 0, body);
+  return adminShell(session, 'maint', body, counts.new);
 }
 
 export function renderMaintForm(session, ok, err, form) {
