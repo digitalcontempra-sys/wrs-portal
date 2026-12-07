@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS maintenance_requests (
   username    TEXT NOT NULL,
   address     TEXT NOT NULL DEFAULT '',
   message     TEXT NOT NULL,
+  files       TEXT NOT NULL DEFAULT '',
   status      TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','resolved')),
   resolved_at TEXT
 );

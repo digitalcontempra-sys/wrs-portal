@@ -1,3 +1,4 @@
+import { pickFiles, saveFiles } from '../shared/files.js';
 import { ADMIN_MSGS, parseAliases, renderAdminUserEdit, renderAdminUsers, renderMaintForm, renderMaintInbox, renderTempPassword, sameOrigin, tempPassword } from './views.js';
 import { loadDashboard, renderDashboard } from './dashboard.js';
 import { loadSigns, parseSignsQuery, querySigns, renderSigns, signsCsv } from './signs.js';
@@ -20,14 +21,19 @@ export async function adminRoutes(request, env, ctx, url, sess, DB) {
 
   // ── realtor: Request Maintenance ──
   if (path === '/maintenance') {
-    if (!post) return html(renderMaintForm(session, url.searchParams.get('success') === '1', ''));
+    const withFiles = !!env.FILES;
+    if (!post) return html(renderMaintForm(session, url.searchParams.get('success') === '1', '', null, withFiles));
     const f = await request.formData();
     const address = String(f.get('address') || '').trim().slice(0, 200), message = String(f.get('message') || '').trim().slice(0, 1000);
-    if (!message) return html(renderMaintForm(session, false, 'Please describe what needs attention.', {address}), 400);
+    if (!message) return html(renderMaintForm(session, false, 'Please describe what needs attention.', {address}, withFiles), 400);
     const recent = (await DB.prepare("SELECT COUNT(*) AS n FROM maintenance_requests WHERE user_id = ?1 AND ts > datetime('now','-1 hour')").bind(me.id).first()).n;
-    if (recent >= 10) return html(renderMaintForm(session, false, 'Too many requests in the last hour. Please try again later.', {address, message}), 429);
-    await DB.prepare('INSERT INTO maintenance_requests (user_id, username, address, message) VALUES (?1, ?2, ?3, ?4)').bind(me.id, me.username, address, message).run();
-    audit(DB, ctx, me, 'maintenance_sent', address);
+    if (recent >= 10) return html(renderMaintForm(session, false, 'Too many requests in the last hour. Please try again later.', {address, message}, withFiles), 429);
+    const picked = withFiles ? pickFiles(f) : [];
+    const saved = picked.length ? await saveFiles(env.FILES, picked, me.username, 'maintenance') : {token: ''};
+    if (saved.error) return html(renderMaintForm(session, false, saved.error, {address, message}, withFiles), 400);
+    if (saved.token) await DB.prepare('INSERT INTO maintenance_requests (user_id, username, address, message, files) VALUES (?1, ?2, ?3, ?4, ?5)').bind(me.id, me.username, address, message, saved.token).run();
+    else await DB.prepare('INSERT INTO maintenance_requests (user_id, username, address, message) VALUES (?1, ?2, ?3, ?4)').bind(me.id, me.username, address, message).run();
+    audit(DB, ctx, me, 'maintenance_sent', address + (saved.count ? ' | ' + saved.count + ' file(s)' : ''));
     return redir('/maintenance?success=1');
   }
 

@@ -50,6 +50,7 @@ function card(r){
     +'<div class="ad">'+E(r.address)+'</div>'
     +'<div class="ppl"><div>'+ic("user")+'<span>'+E(r.agent)+'</span></div><div>'+ic("building")+'<span>'+E(r.office)+'</span></div></div>'
     +(r.additional?'<div class="note" title="Show all">'+E(r.additional)+'</div>':"")
+    +(/^https?:[/][/][^ "<>]+[/]f[/][A-Za-z0-9_-]{32}$/.test(r.files||"")?'<a class="fl" href="'+E(r.files)+'" target="_blank" rel="noopener">'+ic("clip")+'Attached files</a>':"")
     +'<div class="dts"><div>'+ic("calendar")+'<span>Requested<b>'+E(fmt(r.date))+'</b></span></div>'+done+'</div>'
     +'</article>';
 }

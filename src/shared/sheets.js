@@ -31,7 +31,7 @@ export async function getSheetData(token, sheetName) {
 }
 
 export async function appendRow(token, values) {
-  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/Infinity%20List!A:M:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/Infinity%20List!A:O:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
   const res = await fetch(url, {
     method:'POST', headers:{Authorization:`Bearer ${token}`, 'Content-Type':'application/json'},
     body: JSON.stringify({values:[values]}),

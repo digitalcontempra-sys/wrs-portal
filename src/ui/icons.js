@@ -6,6 +6,7 @@ export const ICONS = {
   badge:   '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
   wrench:  '<path d="M14.5 6.5a4 4 0 0 0 4.9 4.9L20 12l-3 3-1-1-8.5 8.5a2 2 0 0 1-3-3L13 11l-1-1 3-3z"/>',
   plus:    '<path d="M12 5v14M5 12h14"/>',
+  clip:    '<path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4l7.4-7.4"/>',
   minus:   '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
   swap:    '<path d="M4 9h13l-3-3M20 15H7l3 3"/>',
   key:     '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',

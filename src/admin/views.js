@@ -1,3 +1,4 @@
+import { TOKEN_RE, uploadField } from '../shared/files.js';
 import { esc } from '../shared/security.js';
 import { icon } from '../ui/icons.js';
 import { pageShell } from '../ui/layout.js';
@@ -105,6 +106,7 @@ export function renderMaintInbox(session, rows, filter, counts, note) {
     + (r.status === 'new' ? '<span class="chip warn">New</span>' : '<span class="chip ok">Resolved ' + fmtStamp(r.resolved_at) + '</span>') + '</div>'
     + (r.address ? '<div style="margin-top:6px"><span class="muted">Address:</span> ' + esc(r.address) + '</div>' : '')
     + '<div style="margin:6px 0 10px;white-space:pre-wrap">' + esc(r.message) + '</div>'
+    + (r.files && TOKEN_RE.test(r.files) ? '<div style="margin:0 0 10px"><a href="/f/' + r.files + '" target="_blank" rel="noopener">Attached files</a></div>' : '')
     + '<form method="POST" action="/admin/maintenance/' + r.id + '/' + (r.status === 'new' ? 'resolve' : 'reopen') + '"><button class="btn ghost sm" type="submit">' + (r.status === 'new' ? 'Mark resolved' : 'Reopen') + '</button></form></div>').join('')
     || '<div class="empty" style="box-shadow:none;padding:30px 0"><h3>Nothing here</h3><p>Maintenance requests from realtors will show up in this list.</p></div>';
   const body = '<div class="panel wide">' + noteHTML('ok', note)
@@ -113,13 +115,14 @@ export function renderMaintInbox(session, rows, filter, counts, note) {
   return adminShell(session, 'maint', body, counts.new);
 }
 
-export function renderMaintForm(session, ok, err, form) {
+export function renderMaintForm(session, ok, err, form, withFiles) {
   form = form || {};
   const body = '<div class="panel">' + (ok ? noteHTML('ok', 'Request sent. We will take care of it.') : '') + noteHTML('err', err)
     + '<h2>Request maintenance</h2><div class="sub">Sending as <b>' + esc(session.username) + '</b> &middot; ' + esc(session.office) + '</div>'
-    + '<form method="POST" action="/maintenance">'
+    + '<form method="POST" action="/maintenance"' + (withFiles ? ' enctype="multipart/form-data" data-up' : '') + '>'
     + '<label for="ma">Address <span class="opt">(optional)</span></label><input id="ma" name="address" maxlength="200" placeholder="e.g. 123 Main Street" value="' + esc(form.address || '') + '">'
     + '<label for="mm">What needs attention?</label><textarea id="mm" name="message" rows="5" maxlength="1000" required style="resize:vertical" placeholder="Tell us what is wrong with the sign or post">' + esc(form.message || '') + '</textarea>'
+    + (withFiles ? uploadField : '')
     + '<button class="btn block" type="submit">Send request</button></form></div>';
   return pageShell(session, 'maintenance', 0, 0, 0, body);
 }

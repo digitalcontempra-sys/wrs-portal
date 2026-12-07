@@ -12,7 +12,7 @@ const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', kp.privateKe
 const KEY_B64 = btoa(String.fromCharCode(...pkcs8));
 const SECRET = 'test-secret-0123456789-abcdef';
 
-const HDR = ['date', 'b', 'driver date', 'd', 'address', 'service', 'agent', 'office', 'additional', 'j', 'k', 'l', 'source'];
+const HDR = ['date', 'b', 'driver date', 'd', 'address', 'service', 'agent', 'office', 'additional', 'j', 'k', 'l', 'source', 'billing', 'files'];
 const mkRow = (agent, address, service, driver, additional) =>
   ['Dec 1 2026', '', driver, '', address, service, agent, 'Main', additional, '', '', '', ''];
 
@@ -27,7 +27,7 @@ function makeKV() {
 }
 
 function setup({users, rows, sheetError = false}) {
-  const calls = {appends: [], puts: []};
+  const calls = {appends: [], puts: []}; globalThis.__appends = calls.appends;
   globalThis.fetch = async (url, opts = {}) => {
     url = String(url);
     const json = o => new Response(JSON.stringify(o), {headers: {'Content-Type': 'application/json'}});
@@ -45,12 +45,13 @@ function setup({users, rows, sheetError = false}) {
 }
 
 const ctx = {waitUntil: p => p};
-const call = (env, path, {method = 'GET', cookie, form, ip = '1.1.1.1', origin} = {}) => {
+const call = (env, path, {method = 'GET', cookie, form, data, ip = '1.1.1.1', origin} = {}) => {
   const headers = {'CF-Connecting-IP': ip};
   if (method === 'POST') headers.Origin = origin ?? 'https://wrs.test';
   if (cookie) headers.Cookie = cookie;
   const init = {method, headers};
   if (form) { init.body = new URLSearchParams(form); }
+  if (data) { init.body = data; }
   return worker.fetch(new Request('https://wrs.test' + path, init), env, ctx);
 };
 const envOf = kv => ({GOOGLE_PRIVATE_KEY: KEY_B64, SESSION_SECRET: SECRET, WRS_CACHE: kv});
@@ -638,6 +639,102 @@ await t('cache as text: cold and warm visits show the same rows; another agent m
   assert.deepEqual(cold, warm); assert.deepEqual(warm, [true, true, true, false, false]); // own rows (any case, team name) yes; Bob's note and Carol's street no
   assert.ok((await (await call(e, '/onsite', {cookie: ck})).text()).includes('4 Upper St'));
   assert.equal(kv._m.get('sheet_v2').split(String.fromCharCode(10)).length, rows.length + 1); // meta line + one line per row, even with tabs/newlines inside cells
+});
+
+// ---- attached files (R2) -----------------------------------------------------
+const makeR2 = () => {
+  const m = new Map();
+  return {
+    _m: m,
+    put: async (k, v, o = {}) => { m.set(k, {buf: new Uint8Array(v), httpMetadata: o.httpMetadata || {}, customMetadata: o.customMetadata || {}}); },
+    get: async k => { const x = m.get(k); return x ? {body: x.buf, httpMetadata: x.httpMetadata, customMetadata: x.customMetadata} : null; },
+    list: async ({prefix}) => ({objects: [...m.entries()].filter(([k]) => k.startsWith(prefix)).map(([k, x]) => ({key: k, size: x.buf.length, customMetadata: x.customMetadata}))}),
+    delete: async keys => { for (const k of [].concat(keys)) m.delete(k); },
+  };
+};
+const PNG = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4, 5, 6, 7, 8]);
+const PDF = new TextEncoder().encode('%PDF-1.4 test');
+const fileOf = (bytes, name, type) => new File([bytes], name, {type});
+const withFiles = (fields, files) => { const d = new FormData(); for (const [k, v] of Object.entries(fields)) d.append(k, v); for (const f of files) d.append('files', f); return d; };
+
+await t('files: a request with photos and a PDF stores them in R2 and puts one link in column O', async () => {
+  const {e, DB, adm, ali, kv} = await adminSetup(); const r2 = makeR2(); e.FILES = r2;
+  const form = await (await call(e, '/request', {cookie: ali})).text();
+  assert.match(form, /type="file"/); assert.match(form, /multipart\/form-data/);
+  const res = await call(e, '/submit', {method: 'POST', cookie: ali, data: withFiles({service: 'Add', address: '9 Oak St', instructions: 'see photo'}, [fileOf(PNG, 'my photo<>.png', 'image/png'), fileOf(PDF, 'plan.pdf', 'application/pdf')])});
+  assert.equal(res.status, 302); assert.equal(r2._m.size, 2);
+  const row = globalThis.__appends.at(-1); assert.equal(row.length, 15); assert.equal(row[13], ''); assert.equal(row[12], 'Portal');
+  const m = /^https:\/\/wrs\.test\/f\/([A-Za-z0-9_-]{32})$/.exec(row[14]); assert.ok(m, row[14]);
+  const page = await call(e, '/f/' + m[1]);
+  assert.equal(page.status, 200); const html = await page.text(); assert.match(html, /my photo\.png/); assert.match(html, /plan\.pdf/); assert.match(html, /Sent by Alice/); assert.ok(!html.includes('Delete these files'));
+  assert.match(page.headers.get('X-Robots-Tag'), /noindex/);
+  const img = await call(e, '/f/' + m[1] + '/1');
+  assert.equal(img.headers.get('Content-Type'), 'image/png'); assert.equal(img.headers.get('X-Content-Type-Options'), 'nosniff'); assert.deepEqual(new Uint8Array(await img.arrayBuffer()), PNG);
+  assert.equal((await call(e, '/f/' + m[1] + '/3')).status, 404);
+  assert.equal((await call(e, '/f/' + 'a'.repeat(32))).status, 200); // unknown token: page says no longer available
+  assert.match(await (await call(e, '/f/' + 'a'.repeat(32))).text(), /no longer available/);
+  assert.equal((await call(e, '/f/short')).status, 404);
+  assert.equal(DB._d.prepare("select count(*) n from audit_log where action='request_sent' and detail like '%2 file(s)%'").get().n, 1);
+});
+
+await t('files: wrong types, too many, too big and fake photos are refused and nothing is stored or written', async () => {
+  const {e, ali} = await adminSetup(); const r2 = makeR2(); e.FILES = r2; const n0 = globalThis.__appends.length;
+  const post = files => call(e, '/submit', {method: 'POST', cookie: ali, data: withFiles({service: 'Add', address: '9 Oak St'}, files)});
+  let r = await post([fileOf(new TextEncoder().encode('<script>alert(1)</script>'), 'evil.png', 'image/png')]);
+  assert.equal(r.status, 400); assert.match(await r.text(), /Only photos/);
+  r = await post([PNG, PNG, PNG, PNG].map((b, i) => fileOf(b, 'a' + i + '.png', 'image/png'))); assert.equal(r.status, 400); assert.match(await r.text(), /up to 3/);
+  const big = new Uint8Array(10 * 1024 * 1024 + 1); big.set(PNG);
+  r = await post([fileOf(PNG, 'ok.png', 'image/png'), fileOf(big, 'big.png', 'image/png')]); assert.equal(r.status, 400); assert.match(await r.text(), /10 MB/);
+  assert.equal(r2._m.size, 0); assert.equal(globalThis.__appends.length, n0);
+});
+
+await t('files: the form still works with no files, and without the R2 binding the file field is hidden', async () => {
+  const {e, ali} = await adminSetup();
+  assert.ok(!(await (await call(e, '/request', {cookie: ali})).text()).includes('type="file"'));
+  assert.equal((await call(e, '/submit', {method: 'POST', cookie: ali, form: {service: 'Add', address: '1 Plain St'}})).status, 302);
+  assert.equal(globalThis.__appends.at(-1)[14], '');
+  e.FILES = makeR2();
+  assert.equal((await call(e, '/submit', {method: 'POST', cookie: ali, data: withFiles({service: 'Add', address: '2 Plain St'}, [new File([], '', {})])})).status, 302);
+  assert.equal(globalThis.__appends.at(-1)[14], ''); assert.equal(e.FILES._m.size, 0);
+  assert.equal((await call({...e, FILES: undefined}, '/f/' + 'b'.repeat(32))).status, 404);
+});
+
+await t('files: only the admin can delete, from the file page; the link then says the files are gone', async () => {
+  const {e, adm, ali} = await adminSetup(); const r2 = makeR2(); e.FILES = r2;
+  await call(e, '/submit', {method: 'POST', cookie: ali, data: withFiles({service: 'Add', address: '9 Oak St'}, [fileOf(PNG, 'a.png', 'image/png')])});
+  const tok = /\/f\/([A-Za-z0-9_-]{32})$/.exec(globalThis.__appends.at(-1)[14])[1];
+  assert.match(await (await call(e, '/f/' + tok, {cookie: adm})).text(), /Delete these files/);
+  assert.ok(!(await (await call(e, '/f/' + tok, {cookie: ali})).text()).includes('Delete these files'));
+  assert.equal((await call(e, '/f/' + tok + '/delete', {method: 'POST'})).status, 403);
+  assert.equal((await call(e, '/f/' + tok + '/delete', {method: 'POST', cookie: ali})).status, 403);
+  assert.equal((await call(e, '/f/' + tok + '/delete', {method: 'POST', cookie: adm, origin: 'https://evil.example'})).status, 403);
+  assert.equal(r2._m.size, 1);
+  assert.equal((await call(e, '/f/' + tok + '/delete', {method: 'POST', cookie: adm})).status, 302);
+  assert.equal(r2._m.size, 0);
+  assert.match(await (await call(e, '/f/' + tok)).text(), /no longer available/);
+});
+
+await t('files: realtor cards show an "Attached files" link when column O has one (and ignores any other text)', async () => {
+  const tok = 'c'.repeat(32);
+  const rows = [mkRow('alice smith', '5 Linked St', 'Add', '', 'note'), mkRow('alice smith', '6 Other St', 'Add', '', 'note')];
+  rows[0][14] = 'https://wrs.test/f/' + tok; rows[1][14] = 'javascript:alert(1)';
+  const {kv} = setup({users: [], rows}); const DB = makeDB(); addUser(DB, 'Alice', 'longpass1', {am: 'alice smith'});
+  const e = dEnv(kv, DB); const ck = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}}));
+  const h = await (await call(e, '/', {cookie: ck})).text();
+  assert.ok(h.includes('"files":"https://wrs.test/f/' + tok + '"') || h.includes(tok)); assert.match(h, /Attached files/); assert.ok(!/href="javascript/.test(h));
+});
+
+await t('files: maintenance requests keep their files; the admin inbox links to them; works before the files column exists', async () => {
+  const {e, DB, adm, ali} = await adminSetup(); const r2 = makeR2(); e.FILES = r2;
+  assert.match(await (await call(e, '/maintenance', {cookie: ali})).text(), /type="file"/);
+  const ok = await call(e, '/maintenance', {method: 'POST', cookie: ali, data: withFiles({address: '5 Elm St', message: 'post leaning'}, [fileOf(PNG, 'post.png', 'image/png')])});
+  assert.equal(ok.status, 302); assert.equal(r2._m.size, 1);
+  const tok = DB._d.prepare('select files f from maintenance_requests where id=1').get().f; assert.match(tok, /^[A-Za-z0-9_-]{32}$/);
+  const inbox = await (await call(e, '/admin/maintenance', {cookie: adm})).text(); assert.ok(inbox.includes('href="/f/' + tok + '"'));
+  const bad = await call(e, '/maintenance', {method: 'POST', cookie: ali, data: withFiles({message: 'x'}, [fileOf(new TextEncoder().encode('nope'), 'a.pdf', 'application/pdf')])});
+  assert.equal(bad.status, 400); assert.match(await bad.text(), /Only photos/); assert.equal(DB._d.prepare('select count(*) n from maintenance_requests').get().n, 1);
+  const none = await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {message: 'no files'}}); assert.equal(none.status, 302);
+  assert.equal(DB._d.prepare("select files f from maintenance_requests where message='no files'").get().f, '');
 });
 
 console.log(`\n${passed} tests passed`);
