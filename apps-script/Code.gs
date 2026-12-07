@@ -59,8 +59,23 @@ function getStatus(row, removeIdx) {
   return 'completed';
 }
 
+// ── SIGNS line format (shared with the portal) ──
+// One line of the SIGNS cache, built by the Apps Script (so the Worker never has to parse thousands of rows):
+// "<status>\t<days>\t<service lowercase>\t<search text lowercase>\t<csv row>\t<JSON [date,address,service,agent,office]>"
+const clean = v => (v == null ? '' : String(v)).replace(/[\t\r\n]+/g, ' ').trim();
+const csvCell = v => {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@]/.test(s)) s = "'" + s; // a spreadsheet would run these as formulas
+  return /[",]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+};
+function signLine(status, days, date, address, service, agent, office) {
+  const c = [date, address, service, agent, office].map(clean);
+  const csv = [status === 'queue' ? 'In queue' : 'On site', days, c[0], c[1], c[2], c[3], c[4]].map(csvCell).join(',');
+  return [status, days, c[2].toLowerCase(), (c[1] + ' ' + c[3] + ' ' + c[4] + ' ' + c[2]).toLowerCase(), csv, JSON.stringify(c)].join('\t');
+}
+
 // ── Dashboard refresh. Reads 'Infinity List' and writes ONLY the tabs ACTIVE, DASHBOARD and SNAPSHOTS. ──
-const SRC_TAB = 'Infinity List', ACTIVE_TAB = 'ACTIVE', DASH_TAB = 'DASHBOARD', SNAP_TAB = 'SNAPSHOTS';
+const SRC_TAB = 'Infinity List', ACTIVE_TAB = 'ACTIVE', DASH_TAB = 'DASHBOARD', SNAP_TAB = 'SNAPSHOTS', SIGNS_TAB = 'SIGNS';
 const TZ = 'America/Winnipeg', RECENT_DAYS = 90, DAY_MS = 86400000;
 const BUCKETS = [['0-30 days', 0, 30], ['31-90 days', 31, 90], ['91-180 days', 91, 180], ['181-365 days', 181, 365], ['Over 1 year', 366, 1e9]];
 const nowFn = function () { return new Date(); }; // replaced in tests
@@ -107,6 +122,7 @@ function analyze_(rows, today) {
     const k = Math.round((mondayNow - mon) / (7 * DAY_MS));
     if (k >= 0 && k < 12) weeks[11 - k]++;
   }
+  const svcAll = new Set(); queue.concat(onsite).forEach(function (i) { const v = String(rows[i].service || '').trim(); if (v) svcAll.add(v); });
   const onAges = onsite.map(function (i) { return age[i]; }).filter(function (a) { return a !== null; });
   const queueAges = queue.map(function (i) { return age[i]; }).filter(function (a) { return a !== null; });
   const pendRemove = queue.filter(function (i) { return String(rows[i].service || '').trim().toLowerCase() === 'remove'; });
@@ -118,7 +134,7 @@ function analyze_(rows, today) {
     let o = offices.get(ok); if (!o) offices.set(ok, o = {name: String(r.office || '').trim() || '(no office)', n: 0, old: 0, ag: new Set()});
     o.n++; o.old = Math.max(o.old, age[i] || 0); o.ag.add(ak);
   });
-  const top = function (m) { return Array.from(m.values()).sort(function (x, y) { return y.n - x.n || String(x.name).localeCompare(String(y.name)); }).slice(0, 15); };
+  const top = function (m) { return Array.from(m.values()).sort(function (x, y) { return y.n - x.n || String(x.name).localeCompare(String(y.name)); }).slice(0, 10); };
   const bestOffice = function (m) { let b = '', c = -1; m.forEach(function (v, k) { if (v > c) { c = v; b = k; } }); return b; };
   const T = [['kind', 'key', 'value', 'extra1', 'extra2', 'extra3', 'extra4']];
   const add = function () { const a = Array.prototype.slice.call(arguments); while (a.length < 7) a.push(''); T.push(a); };
@@ -142,10 +158,22 @@ function analyze_(rows, today) {
   bySvc.forEach(function (n, s) { add('onsite_service', s, n); });
   top(agents).forEach(function (a, i) { add('top_agent', i + 1, a.name, a.n, bestOffice(a.off), a.old); });
   top(offices).forEach(function (o, i) { add('top_office', i + 1, o.name, o.n, o.ag.size, o.old); });
-  queue.slice().sort(function (a, b) { return (age[b] === null ? -1 : age[b]) - (age[a] === null ? -1 : age[a]); }).slice(0, 15).forEach(function (i, n) {
-    add('queue_item', n + 1, rows[i].address, rows[i].agent, rows[i].service, age[i] === null ? '' : age[i], rows[i].office);
+  // Lists for the "Needs attention" tabs (10 each, oldest first). Rows: kind, rank, address, agent, service, days, office
+  const oldest = function (list) { return list.slice().sort(function (a, b) { return (age[b] === null ? -1 : age[b]) - (age[a] === null ? -1 : age[a]); }); };
+  const emit = function (kind, list) {
+    list.slice(0, 10).forEach(function (i, n) { add(kind, n + 1, rows[i].address, rows[i].agent, rows[i].service, age[i] === null ? '' : age[i], rows[i].office); });
+  };
+  emit('attn_queue', oldest(queue.filter(function (i) { return age[i] !== null && age[i] > 30; })));
+  emit('attn_remove', oldest(pendRemove));
+  emit('attn_old', oldest(onsite));
+  // SIGNS: queue + on site only, oldest first. Columns A-G are for people; column H is the cache the portal reads
+  // (H1 = counts and services, H2.. = one prepared line per sign). Do not edit column H.
+  const signs = [['status', 'days', 'date', 'address', 'service', 'agent', 'office', JSON.stringify({counts: {onsite: onsite.length, queue: queue.length}, services: Array.from(svcAll).sort()})]];
+  oldest(queue.concat(onsite)).forEach(function (i) {
+    const d = age[i] === null ? '' : age[i];
+    signs.push([status[i], d, rows[i].date, rows[i].address, rows[i].service, rows[i].agent, rows[i].office, signLine(status[i], d, rows[i].date, rows[i].address, rows[i].service, rows[i].agent, rows[i].office)]);
   });
-  return {status: status, age: age, table: T, kpi: {onsite: onsite.length, queue: queue.length, r7: r7, r30: r30, agents: agents.size,
+  return {status: status, age: age, table: T, signs: signs, kpi: {onsite: onsite.length, queue: queue.length, r7: r7, r30: r30, agents: agents.size,
     gt90: onAges.filter(function (a) { return a > 90; }).length, gt365: onAges.filter(function (a) { return a > 365; }).length, pend: pendRemove.length}};
 }
 
@@ -159,6 +187,17 @@ function writeTab_(ss, name, values) {
   sh.clearContents();
   if (values.length) sh.getRange(1, 1, values.length, values[0].length).setValues(values);
   return sh;
+}
+
+// SIGNS is optional: without the tab the refresh still works and the portal just shows no list.
+function writeSigns_(ss, values) {
+  const sh = ss.getSheetByName(SIGNS_TAB);
+  if (!sh) return 0;
+  sh.clearContents();
+  sh.getRange(1, 3, values.length, 6).setNumberFormat('@'); // keep dates, addresses and the cache lines as typed text
+  sh.getRange(1, 1, values.length, values[0].length).setValues(values);
+  sh.setFrozenRows(1);
+  return values.length - 1;
 }
 
 function runRefresh_() {
@@ -182,6 +221,7 @@ function runRefresh_() {
     if (st === 'queue' || st === 'onsite' || (a !== null && a <= RECENT_DAYS)) act.push(values[r.__i].concat([st, a === null ? '' : a]));
   });
   writeTab_(ss, ACTIVE_TAB, act);
+  const nSigns = writeSigns_(ss, res.signs);
   const dash = writeTab_(ss, DASH_TAB, res.table);
   dash.setFrozenRows(1);
   // SNAPSHOTS: one row per day (the run overwrites today's row), for trends
@@ -194,7 +234,7 @@ function runRefresh_() {
   const lastDay = last > 1 ? String(snap.getRange(last, 1).getDisplayValue()) : '';
   const row = lastDay === line[0] ? last : Math.max(last, 1) + 1;
   snap.getRange(row, 1, 1, line.length).setValues([line]);
-  return {rows: rows.length, active: act.length - 1, onsite: k.onsite, queue: k.queue};
+  return {rows: rows.length, active: act.length - 1, signs: nSigns, onsite: k.onsite, queue: k.queue};
 }
 
 // Entry point (run from the editor or by the trigger). It never touches 'Infinity List'.

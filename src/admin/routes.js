@@ -1,5 +1,6 @@
 import { ADMIN_MSGS, parseAliases, renderAdminUserEdit, renderAdminUsers, renderMaintForm, renderMaintInbox, renderTempPassword, sameOrigin, tempPassword } from './views.js';
 import { loadDashboard, renderDashboard } from './dashboard.js';
+import { loadSigns, parseSignsQuery, querySigns, renderSigns, signsCsv } from './signs.js';
 import { audit, dbUser, hashPassword } from '../shared/auth.js';
 import { SEC_HEADERS } from '../shared/security.js';
 import { renderLogin } from '../ui/layout.js';
@@ -36,8 +37,21 @@ export async function adminRoutes(request, env, ctx, url, sess, DB) {
   const note = ADMIN_MSGS[msgKey] || '';
 
   if (path === '/admin' && !post) {
-      const [cache, pu] = await Promise.all([loadDashboard(env), DB.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND role != \'admin\'').bind().first()]);
-      return html(renderDashboard(session, cache, {newMaint: await newCount(), portalUsers: pu.n, note}, Date.now()));
+      const [cache, pu, lm] = await Promise.all([loadDashboard(env), DB.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND role != \'admin\'').bind().first(),
+        DB.prepare("SELECT username, address, message, ts FROM maintenance_requests WHERE status = 'new' ORDER BY ts DESC, id DESC LIMIT 3").bind().all()]);
+      return html(renderDashboard(session, cache, {newMaint: await newCount(), portalUsers: pu.n, latestMaint: lm.results || [], note}, Date.now()));
+  }
+
+  if ((path === '/admin/signs' || path === '/admin/signs.csv') && !post) {
+    const text = await loadSigns(env);
+    const meta = text ? JSON.parse(text.slice(0, text.indexOf('\n'))) : {services: []};
+    const query = parseSignsQuery(url, meta.services);
+    if (path === '/admin/signs.csv') {
+      if (!text) return new Response('The SIGNS tab is not ready yet.', {status: 404});
+      const all = querySigns(text, {...query, perPage: 0});
+      return new Response(signsCsv(all.items), {headers: {'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="signs-' + query.view + '.csv"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
+    }
+    return html(renderSigns(session, text, query, text ? querySigns(text, query) : {total: 0, items: []}, await newCount()));
   }
 
   if (path === '/admin/users' && !post) {

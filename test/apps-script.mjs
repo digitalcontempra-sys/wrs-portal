@@ -37,7 +37,26 @@ t('apps script: buckets, weekly series, tops and queue list', () => {
   assert.deepEqual(bucket, {'0-30 days': 1, '31-90 days': 0, '91-180 days': 0, '181-365 days': 0, 'Over 1 year': 1, 'No valid date': 1});
   const weekly = D.filter(r => r[0] === 'weekly'); assert.equal(weekly.length, 12); assert.equal(weekly[11][1], '2026-12-07'); assert.equal(weekly[11][2], 0); assert.equal(weekly[10][1], '2026-11-30'); assert.equal(weekly[10][2], 1); assert.equal(weekly[8][1], '2026-11-16'); assert.equal(weekly[8][2], 1);
   const ta = D.filter(r => r[0] === 'top_agent'); assert.equal(ta.length, 3);
-  const q = D.filter(r => r[0] === 'queue_item'); assert.equal(q[0][2], '2 B St'); assert.equal(q[0][5], 67);
+  assert.ok(!D.some(r => r[0] === 'queue_item'));
+});
+t('apps script: attention lists (oldest first, 10 max) and the SIGNS tab', () => {
+  const s = runScript(rows); const out = s.run(); const D = s.tabs.get('DASHBOARD').data;
+  const q = D.filter(r => r[0] === 'attn_queue'); assert.equal(q.length, 1); assert.equal(q[0][2], '2 B St'); assert.equal(q[0][5], 67);
+  const rm = D.filter(r => r[0] === 'attn_remove'); assert.equal(rm.length, 1); assert.equal(rm[0][4], 'Remove');
+  const old = D.filter(r => r[0] === 'attn_old'); assert.deepEqual(old.map(r => r[2]), ['2 B St', '1 A St', '6 F St']); assert.equal(old[2][5], '');
+  const sg = s.tabs.get('SIGNS').data; assert.deepEqual(sg[0].slice(0, 7), ['status', 'days', 'date', 'address', 'service', 'agent', 'office']);
+  assert.deepEqual(JSON.parse(sg[0][7]), {counts: {onsite: 3, queue: 2}, services: ['Fix', 'For Sale', 'Remove']});
+  assert.match(sg[1][7], /^onsite\t700\tfor sale\t2 b st bob roe rlp for sale\tOn site,700,"Jan 6, 2025",2 B St,For Sale,Bob Roe,RLP\t\[/);
+  assert.equal(sg.length, 6); assert.equal(out.signs, 5);
+  assert.deepEqual(sg.slice(1).map(r => r[3]), ['2 B St', '2 B St', '1 A St', '4 D St', '6 F St']);
+  assert.equal(sg[1][0], 'onsite'); assert.equal(sg[1][1], 700); assert.equal(sg[2][0], 'queue'); assert.equal(sg[5][1], '');
+  assert.ok(s.tabs.get('SIGNS').numberFormats > 0);
+});
+t('apps script: the SIGNS tab is optional (refresh works without it); top lists stop at 10', () => {
+  const s = runScript(rows, {missingTabs: ['SIGNS']}); const out = s.run(); assert.equal(out.signs, 0); assert.equal(out.onsite, 3);
+  const many = [HDR]; for (let i = 0; i < 25; i++) many.push(R('Nov 20, 2026', 'NOV 22-RP', i + ' X St', 'For Sale', 'Agent ' + i, 'Office ' + i));
+  const s2 = runScript(many); s2.run(); const D = s2.tabs.get('DASHBOARD').data;
+  assert.equal(D.filter(r => r[0] === 'top_agent').length, 10); assert.equal(D.filter(r => r[0] === 'top_office').length, 10); assert.equal(D.filter(r => r[0] === 'attn_old').length, 10);
 });
 t('apps script: SNAPSHOTS gets one row per day (a second run the same day overwrites it)', () => {
   const s = runScript(rows); s.run(); s.run();
