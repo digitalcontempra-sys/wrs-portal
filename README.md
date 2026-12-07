@@ -1,11 +1,31 @@
 # WRS Portal — Where Realtors Shop (Estate Signs HD)
 
 Portal para que los realtors vean sus letreros activos y el historial de pedidos, y envíen nuevas solicitudes de servicio.
-Es un único Cloudflare Worker (`worker.js`) que usa un Google Sheet como base de datos.
+Es un único Cloudflare Worker que usa un Google Sheet (pedidos) y una base D1 (usuarios, auditoría, mantenimiento).
 
 - **URL:** https://wrs-portal.digitalcontempra.workers.dev/
 - **Worker:** `wrs-portal` (cuenta de Cloudflare de digitalcontempra)
 - **Este repo se creó el 2026-12-03** a partir de la versión desplegada `3489c869` (archivo `worker_v8.js`) más las correcciones de seguridad descritas abajo. Hasta ese día el código solo existía dentro de Cloudflare.
+
+## Estructura del código
+
+```
+src/
+  index.js          router principal (fetch): login, sesión, páginas del realtor, /geo, /submit, /profile
+  config.js         constantes (ID del Sheet, tiempos, servicios, colores)
+  shared/           status.js (reglas de estado) · sheets.js · cache.js (caché de texto)
+                    security.js (escape, headers, tokens) · auth.js (claves, sesiones, D1) · util.js
+  ui/               css.js · icons.js · layout.js (barra, login, cambio de clave) · orders.js (tarjetas y mapa)
+  geo/geocode.js    búsqueda de direcciones en OpenStreetMap
+  admin/            routes.js (/admin, /maintenance) · views.js · css.js
+  assets/           logo.js y leaflet.js (texto largo, no editar a mano)
+test/run.mjs        pruebas (npm test)
+db/schema.sql       tablas de D1        tools/   herramienta de migración de usuarios
+worker.js           GENERADO por `npm run build`; es lo que se pega en Cloudflare
+```
+
+**Flujo de trabajo:** editar `src/` → `npm run lint` → `npm run build` → `npm test` → pegar `worker.js` en Cloudflare (Edit code → Deploy).
+`worker.js` se guarda en el repo para que siempre haya una copia lista para desplegar; no se edita a mano.
 
 ## Cómo funciona
 
@@ -15,7 +35,7 @@ Navegador ──► Cloudflare Worker (worker.js) ──► Google Sheets API v4
                      └──► KV WRS_CACHE (caché de 5 min + contador de intentos de login)
 ```
 
-- Un solo archivo hace de backend y frontend: genera el HTML en el servidor y un poco de JavaScript en el navegador para filtrar tarjetas.
+- El código vive en módulos dentro de `src/` y se empaqueta en un solo archivo (`worker.js`, generado) que se pega en Cloudflare. Backend y frontend: genera el HTML en el servidor y un poco de JavaScript en el navegador para filtrar tarjetas.
 - La hoja de cálculo es la fuente de verdad. El portal es una vista encima de ella y escribe solo nuevas solicitudes y cambios de perfil.
 - El caché en KV (5 min) existe porque la hoja tiene más de 24.000 filas y procesarla en cada visita excede el límite de CPU del plan gratuito (error 1102).
 

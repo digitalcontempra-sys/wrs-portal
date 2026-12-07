@@ -1,0 +1,482 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createRequire} from 'node:module';
+import worker from '../worker.js';
+
+// ---- test fixtures --------------------------------------------------------
+const kp = await crypto.subtle.generateKey(
+  {name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256'},
+  true, ['sign', 'verify']);
+const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', kp.privateKey));
+const KEY_B64 = btoa(String.fromCharCode(...pkcs8));
+const SECRET = 'test-secret-0123456789-abcdef';
+
+const HDR = ['date', 'b', 'driver date', 'd', 'address', 'service', 'agent', 'office', 'additional', 'j', 'k', 'l', 'source'];
+const mkRow = (agent, address, service, driver, additional) =>
+  ['Dec 1 2026', '', driver, '', address, service, agent, 'Main', additional, '', '', '', ''];
+
+function makeKV() {
+  const m = new Map();
+  return {
+    get: async k => (m.has(k) ? m.get(k) : null),
+    put: async (k, v) => { m.set(k, v); },
+    delete: async k => { m.delete(k); },
+    _m: m,
+  };
+}
+
+function setup({users, rows, sheetError = false}) {
+  const calls = {appends: [], puts: []};
+  globalThis.fetch = async (url, opts = {}) => {
+    url = String(url);
+    const json = o => new Response(JSON.stringify(o), {headers: {'Content-Type': 'application/json'}});
+    if (url.includes('oauth2.googleapis.com')) return json({access_token: 'tok'});
+    if (sheetError) return json({error: {message: 'SECRET INTERNAL DETAIL'}});
+    if (url.includes(':append')) { calls.appends.push(JSON.parse(opts.body).values[0]); return json({ok: true}); }
+    if (opts.method === 'PUT') { calls.puts.push(JSON.parse(opts.body).values[0]); return json({ok: true}); }
+    if (url.includes('/values/USERS')) return json({values: [['username', 'password', 'agent_match', 'office'], ...users]});
+    if (url.includes('/values/Infinity')) return json({values: [HDR, ...rows]});
+    return json({});
+  };
+  return {kv: makeKV(), calls};
+}
+
+const ctx = {waitUntil: p => p};
+const call = (env, path, {method = 'GET', cookie, form, ip = '1.1.1.1', origin} = {}) => {
+  const headers = {'CF-Connecting-IP': ip};
+  if (method === 'POST') headers.Origin = origin ?? 'https://wrs.test';
+  if (cookie) headers.Cookie = cookie;
+  const init = {method, headers};
+  if (form) { init.body = new URLSearchParams(form); }
+  return worker.fetch(new Request('https://wrs.test' + path, init), env, ctx);
+};
+const envOf = kv => ({GOOGLE_PRIVATE_KEY: KEY_B64, SESSION_SECRET: SECRET, WRS_CACHE: kv});
+const cookieFrom = res => (res.headers.get('Set-Cookie') || '').split(';')[0];
+
+const USERS = [
+  ['Alice', 'pw1234', 'alice smith', 'Winnipeg'],
+  ['Eve', 'pw5678', '', 'Brandon'],
+  ['Pwless', '', 'bob jones', 'X'],
+  ['Xss', 'pw9999', 'alice smith', '"><script>alert(1)</script>'],
+];
+const ROWS = [
+  mkRow('Alice Smith', '<img src=x onerror=alert(1)>', 'For Sale', '', '</script><script>alert(7)</script>'),
+  mkRow('Bob Jones', '999 Secret Ave', 'For Sale', '', 'bob private note'),
+];
+
+let passed = 0;
+const t = async (name, fn) => { await fn(); passed++; console.log('  ok  ' + name); };
+
+// ---- tests ----------------------------------------------------------------
+await t('missing SESSION_SECRET -> 500 and no data', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const r = await call({GOOGLE_PRIVATE_KEY: KEY_B64, WRS_CACHE: kv}, '/');
+  assert.equal(r.status, 500);
+  assert.match(await r.text(), /SESSION_SECRET/);
+});
+
+await t('no cookie -> login page', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const r = await call(envOf(kv), '/');
+  assert.match(await r.text(), /Sign in/);
+});
+
+await t('FORGED legacy cookie (unsigned base64, empty agent_match) is rejected', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const forged = 'wrs_session=' + encodeURIComponent(btoa(JSON.stringify({username: 'Alice', agent_match: '', office: 'x'})));
+  const body = await (await call(envOf(kv), '/', {cookie: forged})).text();
+  assert.match(body, /Sign in/);
+  assert.doesNotMatch(body, /999 Secret Ave/);
+});
+
+await t('wrong password -> no cookie', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const r = await call(envOf(kv), '/login', {method: 'POST', form: {username: 'Alice', password: 'nope'}});
+  assert.equal(r.headers.get('Set-Cookie'), null);
+  assert.match(await r.text(), /Incorrect/);
+});
+
+await t('empty password cannot log into an account with empty password', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const r = await call(envOf(kv), '/login', {method: 'POST', form: {username: 'Pwless', password: ''}});
+  assert.equal(r.headers.get('Set-Cookie'), null);
+});
+
+let aliceCookie;
+await t('valid login -> signed cookie with HttpOnly + Secure + SameSite', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const r = await call(envOf(kv), '/login', {method: 'POST', form: {username: 'alice', password: 'pw1234'}});
+  assert.equal(r.status, 302);
+  const sc = r.headers.get('Set-Cookie');
+  assert.match(sc, /HttpOnly/); assert.match(sc, /Secure/); assert.match(sc, /SameSite=Lax/);
+  aliceCookie = cookieFrom(r);
+  assert.match(aliceCookie, /^wrs_session=[\w-]+\.[\w-]+$/);
+});
+
+await t('Alice sees only her rows; hostile data is escaped; security headers present', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const r = await call(envOf(kv), '/', {cookie: aliceCookie});
+  const body = await r.text();
+  assert.equal(r.status, 200);
+  assert.doesNotMatch(body, /999 Secret Ave/);
+  assert.doesNotMatch(body, /bob private note/);
+  assert.match(body, /For Sale/);
+  assert.doesNotMatch(body, /<\/script><script>alert\(7\)/);   // no script break-out
+  assert.match(body, /\\u003c\/script\\u003e/);                // escaped in embedded JSON
+  assert.match(r.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+  assert.equal(r.headers.get('X-Frame-Options'), 'DENY');
+  assert.equal(r.headers.get('Cache-Control'), 'no-store');
+});
+
+await t('client-side renderer escapes sheet values (real browser)', async () => {
+  let chromium; try { ({chromium} = createRequire(import.meta.url)('playwright')); } catch (e) { console.log('      (skipped: playwright not installed)'); return; }
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const body = await (await call(envOf(kv), '/', {cookie: aliceCookie})).text();
+  const br = await chromium.launch(); const pg = await br.newPage();
+  let dialogs = 0; pg.on('dialog', d => { dialogs++; d.dismiss(); });
+  await pg.setContent(body);
+  const html = await pg.$eval('#cards', e => e.innerHTML);
+  await br.close();
+  assert.equal(dialogs, 0);
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+});
+
+await t('tampered signature / payload rejected', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const [name, val] = aliceCookie.split('=');
+  const [payload, sig] = val.split('.');
+  const bad1 = `${name}=${payload}.${sig.slice(0, -2)}AA`;
+  const evePayload = btoa(JSON.stringify({u: 'Eve', exp: 9999999999})).replace(/=/g, '');
+  const bad2 = `${name}=${evePayload}.${sig}`;
+  for (const c of [bad1, bad2]) {
+    assert.match(await (await call(envOf(kv), '/', {cookie: c})).text(), /Sign in/);
+  }
+});
+
+await t('expired signed cookie rejected', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(SECRET), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+  const b64u = u8 => btoa(String.fromCharCode(...u8)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const payload = b64u(enc.encode(JSON.stringify({u: 'Alice', exp: 1000})));
+  const sig = b64u(new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(payload))));
+  assert.match(await (await call(envOf(kv), '/', {cookie: `wrs_session=${payload}.${sig}`})).text(), /Sign in/);
+});
+
+await t('user with EMPTY agent_match sees nothing (not everything)', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const login = await call(envOf(kv), '/login', {method: 'POST', form: {username: 'Eve', password: 'pw5678'}});
+  const body = await (await call(envOf(kv), '/', {cookie: cookieFrom(login)})).text();
+  assert.doesNotMatch(body, /999 Secret Ave/);
+  assert.match(body, /window\._data=\[\];/);   // empty dataset embedded in the page
+});
+
+await t('/debug no longer exists', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const r = await call(envOf(kv), '/debug', {cookie: aliceCookie});
+  assert.equal(r.status, 404);
+});
+
+await t('office with HTML is escaped on the profile page and top bar', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const login = await call(envOf(kv), '/login', {method: 'POST', form: {username: 'Xss', password: 'pw9999'}});
+  for (const p of ['/profile', '/request', '/']) {
+    const body = await (await call(envOf(kv), p, {cookie: cookieFrom(login)})).text();
+    assert.doesNotMatch(body, /"><script>alert\(1\)<\/script>/);
+    assert.match(body, /&quot;&gt;&lt;script&gt;/);
+  }
+});
+
+await t('submit: formulas neutralised, invalid service rejected, long text truncated', async () => {
+  const {kv, calls} = setup({users: USERS, rows: ROWS});
+  const e = envOf(kv);
+  await call(e, '/submit', {method: 'POST', cookie: aliceCookie, form: {service: 'Hack', address: '1 Main'}});
+  assert.equal(calls.appends.length, 0);
+  await call(e, '/submit', {method: 'POST', cookie: aliceCookie, form: {service: 'Add', address: '=HYPERLINK("http://evil","x")', instructions: '+cmd|calc' + 'x'.repeat(2000)}});
+  assert.equal(calls.appends.length, 1);
+  const row = calls.appends[0];
+  assert.ok(row[4].startsWith("'="));
+  assert.ok(row[8].startsWith("'+"));
+  assert.ok(row[8].length <= 1002);
+  assert.equal(row[6], 'Alice');
+});
+
+await t('profile: wrong current password blocked; formula-like new password stored as text', async () => {
+  const {kv, calls} = setup({users: USERS, rows: ROWS});
+  const e = envOf(kv);
+  const bad = await call(e, '/profile', {method: 'POST', cookie: aliceCookie, form: {current_password: 'x', new_password: 'abcd', confirm_password: 'abcd', office: 'Z'}});
+  assert.match(bad.headers.get('Location'), /error=current/);
+  assert.equal(calls.puts.length, 0);
+  const ok = await call(e, '/profile', {method: 'POST', cookie: aliceCookie, form: {current_password: 'pw1234', new_password: '=abc1', confirm_password: '=abc1', office: 'Z'}});
+  assert.match(ok.headers.get('Location'), /success=1/);
+  assert.equal(ok.headers.get('Set-Cookie'), null);   // cookie never rewritten from user input
+  assert.deepEqual(calls.puts[0], ['Alice', "'=abc1", 'alice smith', 'Z']);
+});
+
+await t('login throttling: 10 bad attempts then even the right password gets 429', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const e = envOf(kv);
+  for (let i = 0; i < 10; i++) await call(e, '/login', {method: 'POST', ip: '9.9.9.9', form: {username: 'Alice', password: 'bad' + i}});
+  const r = await call(e, '/login', {method: 'POST', ip: '9.9.9.9', form: {username: 'Alice', password: 'pw1234'}});
+  assert.equal(r.status, 429);
+  const other = await call(e, '/login', {method: 'POST', ip: '8.8.8.8', form: {username: 'Alice', password: 'pw1234'}});
+  assert.equal(other.status, 302);   // a different IP is unaffected
+});
+
+await t('Google/Sheets errors are not leaked to the browser', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS, sheetError: true});
+  const origErr = console.error; console.error = () => {};
+  const r = await call(envOf(kv), '/', {cookie: aliceCookie});
+  console.error = origErr;
+  assert.equal(r.status, 500);
+  assert.doesNotMatch(await r.text(), /SECRET INTERNAL DETAIL|Sheet error/);
+});
+
+await t('/geo: no cookie -> 401; bad token -> every address skipped, no outside lookups', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const e = envOf(kv);
+  const post = (cookie, b) => worker.fetch(new Request('https://wrs.test/geo', {method: 'POST', headers: cookie ? {Cookie: cookie, 'Content-Type': 'application/json'} : {}, body: JSON.stringify(b)}), e, ctx);
+  assert.equal((await post(null, {addresses: ['1 Main']})).status, 401);
+  let outside = 0; const f = globalThis.fetch; globalThis.fetch = async (u, o) => { if (String(u).includes('nominatim')) outside++; return f(u, o); };
+  const r = await (await post(aliceCookie, {addresses: ['1 Main'], all: ['1 Main'], tok: 'forged'})).json();
+  assert.equal(r[0].status, 'skip'); assert.equal(outside, 0);
+});
+
+await t('geocoder: expands abbreviations and retries variants (22 oakmont cres)', async () => {
+  const rows = [mkRow('Alice Smith', '22 oakmont cres', 'For Sale', 'SEP 18-RP', '')];
+  const {kv} = setup({users: USERS, rows});
+  const e = envOf(kv);
+  const f = globalThis.fetch; const qs = [];
+  globalThis.fetch = async (u, o) => { u = String(u); if (u.includes('nominatim')) { const q = decodeURIComponent(u.split('q=')[1]); qs.push(q); return new Response(JSON.stringify(q.includes('Crescent') ? [{lat:'49.9',lon:'-97.1',place_rank:30}] : []), {headers:{'Content-Type':'application/json'}}); } return f(u, o); };
+  const page = await (await call(e, '/onsite', {cookie: aliceCookie})).text();
+  const tok = page.match(/var TOK="([^"]+)"/)[1];
+  const r = await (await worker.fetch(new Request('https://wrs.test/geo', {method:'POST', headers:{Cookie: aliceCookie,'Content-Type':'application/json'}, body: JSON.stringify({addresses:['22 oakmont cres'], all:['22 oakmont cres'], tok})}), e, ctx)).json();
+  assert.equal(r[0].status, 'ok'); assert.ok(qs[0].startsWith('22 oakmont Crescent'));
+});
+
+await t('geocoder: falls back to all of Manitoba, but only trusts an exact house number there', async () => {
+  const mk = (addr) => setup({users: USERS, rows: [mkRow('Alice Smith', addr, 'For Sale', 'SEP 18-RP', '')]});
+  const run = async (addr, wideHit) => {
+    const {kv} = mk(addr); const e = envOf(kv);
+    const f = globalThis.fetch; const qs = [];
+    globalThis.fetch = async (u, o) => { u = String(u); if (u.includes('nominatim')) { const q = decodeURIComponent(u.split('q=')[1]); qs.push(q); const wide = !q.includes('Winnipeg'); return new Response(JSON.stringify(wide ? [wideHit] : []), {headers:{'Content-Type':'application/json'}}); } return f(u, o); };
+    const page = await (await call(e, '/onsite', {cookie: aliceCookie})).text();
+    const tok = page.match(/var TOK="([^"]+)"/)[1];
+    const r = await (await worker.fetch(new Request('https://wrs.test/geo', {method:'POST', headers:{Cookie: aliceCookie,'Content-Type':'application/json'}, body: JSON.stringify({addresses:[addr], all:[addr], tok})}), e, ctx)).json();
+    globalThis.fetch = f; return {r: r[0], qs};
+  };
+  const ok = await run('22 Oakmont Crescent', {lat:'49.8',lon:'-97.4',place_rank:30,address:{house_number:'22'}});
+  assert.equal(ok.r.status, 'ok'); assert.ok(ok.qs.some(q => q === '22 Oakmont Crescent, Manitoba, Canada'));
+  const vague = await run('22 Oakmont Crescent', {lat:'49.8',lon:'-97.4',place_rank:26,address:{road:'Oakmont Crescent'}});
+  assert.equal(vague.r.status, 'none');
+});
+
+await t('status rules: keyword Remove closes install; Hold/Cancel hidden and never close; Remove must be later', async () => {
+  const R = (date, drv, addr, svc, agent) => [date, '', drv, '', addr, svc, agent, 'Main', '', '', '', '', ''];
+  const rows = [
+    R('Oct 1 2026', 'OCT 3-RP', '5242 Henderson Hwy', 'For Sale', 'Alice Smith / Kuzmates'),
+    R('Nov 1 2026', 'NOV 2-RP', '5242 Henderson', 'Remove', 'Alice Smith'),                 // keyword match -> closes
+    R('Oct 5 2026', 'OCT 6-RP', '10 Oak Street', 'For Sale', 'Alice Smith'),
+    R('Oct 20 2026', 'OCT 30-Hold', '10 Oak St', 'Remove', 'Alice Smith'),                  // on hold -> does NOT close, hidden
+    R('Oct 7 2026', 'OCT 30-Cancel', '77 Gone Road', 'Fix', 'Alice Smith'),                 // cancelled -> hidden
+    R('Nov 10 2026', 'NOV 12-RP', '9 Relist Bay', 'Remove', 'Alice Smith'),                  // older Remove
+    R('Dec 1 2026', 'DEC 2-RP', '9 Relist Bay', 'For Sale', 'Alice Smith'),                  // relisted later -> still on site
+    R('Nov 5 2026', 'NOV 6-RP', '3 Pending Court', 'For Sale', 'Alice Smith'),
+    R('Nov 30 2026', '', '3 Pending Court', 'Remove', 'Alice Smith'),                      // Remove still in queue -> sign stays On Site
+  ];
+  const {kv} = setup({users: USERS, rows});
+  const e = envOf(kv);
+  const grab = async p => JSON.parse((await (await call(e, p, {cookie: aliceCookie})).text()).match(/window\._data=(\[[\s\S]*?\]);/)[1].replace(/\\u003c/g, '<'));
+  const active = (await grab('/')).filter(r => r._status === 'onsite').map(r => r.address).sort();
+  assert.deepEqual(active, ['10 Oak Street', '3 Pending Court', '9 Relist Bay']);
+  const hist = (await grab('/history')).map(r => r.address);
+  assert.ok(hist.includes('5242 Henderson Hwy'));
+  const all = JSON.stringify([...await grab('/'), ...await grab('/history')]);
+  assert.ok(!all.includes('77 Gone Road')); assert.ok(!all.includes('10 Oak St"'));
+});
+
+// ---- D1 mode (SQLite stands in for Cloudflare D1) ----
+import {pbkdf2Sync, randomBytes} from 'node:crypto';
+const {DatabaseSync} = createRequire(import.meta.url)('node:sqlite');
+const SCHEMA = fs.readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8');
+const hashPw = (pw, it = 20000) => { const salt = randomBytes(16); return 'pbkdf2$sha256$' + it + '$' + salt.toString('base64') + '$' + pbkdf2Sync(pw, salt, it, 32, 'sha256').toString('base64'); };
+function makeDB() {
+  const d = new DatabaseSync(':memory:'); d.exec(SCHEMA);
+  const wrap = sql => ({bind: (...a) => ({
+    first: async () => d.prepare(sql).get(...a) || null,
+    all: async () => ({results: d.prepare(sql).all(...a)}),
+    run: async () => { d.prepare(sql).run(...a); return {success: true}; },
+  })});
+  return {prepare: wrap, _d: d};
+}
+const addUser = (DB, u, pw, extra = {}) => DB._d.prepare('INSERT INTO users (username,password_hash,must_change,role,agent_match,office,active) VALUES (?,?,?,?,?,?,?)')
+  .run(u, hashPw(pw), extra.must ?? 0, extra.role ?? 'realtor', extra.am ?? '', extra.office ?? 'Main', extra.active ?? 1);
+const dEnv = (kv, DB) => ({...envOf(kv), DB});
+
+await t('D1: login with hashed password; wrong password and inactive user rejected; stats and audit written', async () => {
+  const {kv} = setup({users: [], rows: ROWS}); const DB = makeDB();
+  addUser(DB, 'Alice', 'longpass1', {am: 'alice smith'}); addUser(DB, 'Gone', 'longpass1', {am: 'alice smith', active: 0});
+  const e = dEnv(kv, DB);
+  assert.equal((await call(e, '/login', {method: 'POST', form: {username: 'alice', password: 'nope'}})).status, 200);
+  assert.equal((await call(e, '/login', {method: 'POST', form: {username: 'Gone', password: 'longpass1'}})).status, 200);
+  const ok = await call(e, '/login', {method: 'POST', form: {username: 'alice', password: 'longpass1'}});
+  assert.equal(ok.status, 302); const ck = cookieFrom(ok);
+  const home = await (await call(e, '/', {cookie: ck})).text();
+  assert.match(home, /Alice/);
+  assert.ok(!home.includes('999 Secret Ave'));
+  assert.equal(DB._d.prepare("select login_count c from users where username='Alice'").get().c, 1);
+  assert.ok(DB._d.prepare("select count(*) n from audit_log where action in ('login','login_fail')").get().n >= 3);
+});
+
+await t('D1: must_change forces /set-password; rules (8 chars, not the temporary one); then portal opens', async () => {
+  const {kv} = setup({users: [], rows: ROWS}); const DB = makeDB(); addUser(DB, 'Newbie', 'temp12345', {am: 'alice smith', must: 1});
+  const e = dEnv(kv, DB);
+  const ck = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Newbie', password: 'temp12345'}}));
+  const r = await call(e, '/', {cookie: ck}); assert.equal(r.status, 302); assert.equal(r.headers.get('Location'), '/set-password');
+  assert.equal((await call(e, '/geo', {method: 'POST', cookie: ck})).status !== 500, true);
+  for (const [np, cf, msg] of [['short', 'short', /at least 8/], ['longenough1', 'different11', /do not match/], ['temp12345', 'temp12345', /different password/]]) {
+    const b = await (await call(e, '/set-password', {method: 'POST', cookie: ck, form: {new_password: np, confirm_password: cf}})).text(); assert.match(b, msg);
+  }
+  const done = await call(e, '/set-password', {method: 'POST', cookie: ck, form: {new_password: 'brandnew99', confirm_password: 'brandnew99', email: 'a@b.ca'}});
+  assert.equal(done.status, 302); const ck2 = cookieFrom(done);
+  assert.equal((await call(e, '/', {cookie: ck2})).status, 200);
+  assert.ok(!(await (await call(e, '/', {cookie: ck})).text()).includes('id="clkT"')); // the old cookie no longer works
+  assert.ok((await (await call(e, '/', {cookie: ck2})).text()).includes('id="clkT"'));
+  assert.equal(DB._d.prepare("select must_change m, email e from users where username='Newbie'").get().e, 'a@b.ca');
+  assert.equal((await call(e, '/login', {method: 'POST', form: {username: 'Newbie', password: 'temp12345'}})).status, 200); // temp no longer works
+});
+
+await t('D1: old session dies when session_version changes; admin needs 12 chars', async () => {
+  const {kv} = setup({users: [], rows: ROWS}); const DB = makeDB(); addUser(DB, 'Alice', 'longpass1', {am: 'alice smith'}); addUser(DB, 'Boss', 'temp12345', {role: 'admin', must: 1});
+  const e = dEnv(kv, DB);
+  const ck = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}}));
+  assert.match(await (await call(e, '/', {cookie: ck})).text(), /Alice/);
+  DB._d.exec("update users set session_version = session_version + 1 where username='Alice'");
+  assert.ok(!(await (await call(e, '/', {cookie: ck})).text()).includes('id="clkT"'));
+  const bk = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Boss', password: 'temp12345'}}));
+  assert.match(await (await call(e, '/set-password', {method: 'POST', cookie: bk, form: {new_password: 'only10chars', confirm_password: 'only10chars'}})).text(), /at least 12/);
+});
+
+await t('D1: aliases widen what a realtor sees; profile password change needs the current one', async () => {
+  const {kv} = setup({users: [], rows: [...ROWS, mkRow('Zed Other', '55 Alias Lane', 'For Sale', 'OCT 1-RP', '')]}); const DB = makeDB(); addUser(DB, 'Alice', 'longpass1', {am: 'alice smith'});
+  const e = dEnv(kv, DB);
+  let ck = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}}));
+  assert.ok(!(await (await call(e, '/onsite', {cookie: ck})).text()).includes('55 Alias Lane'));
+  DB._d.exec("insert into agent_aliases (user_id, alias) values (1, 'zed other')"); await kv.delete('sheet_v2');
+  assert.ok((await (await call(e, '/onsite', {cookie: ck})).text()).includes('55 Alias Lane'));
+  assert.match((await call(e, '/profile', {method: 'POST', cookie: ck, form: {office: 'X', current_password: 'bad', new_password: 'newpassword1', confirm_password: 'newpassword1'}})).headers.get('Location'), /error=current/);
+  const ok = await call(e, '/profile', {method: 'POST', cookie: ck, form: {office: 'New Office', current_password: 'longpass1', new_password: 'newpassword1', confirm_password: 'newpassword1'}});
+  assert.match(ok.headers.get('Location'), /success=1/); ck = cookieFrom(ok);
+  assert.equal(DB._d.prepare("select office o from users where id=1").get().o, 'New Office');
+  assert.equal((await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'newpassword1'}})).status, 302);
+});
+
+// ---- admin panel + maintenance ---------------------------------------------
+const adminSetup = async () => {
+  const {kv} = setup({users: [], rows: ROWS}); const DB = makeDB();
+  addUser(DB, 'Portal Admin', 'adminpass1234', {role: 'admin'}); addUser(DB, 'Alice', 'longpass1', {am: 'alice smith', office: 'Winnipeg'});
+  const e = dEnv(kv, DB);
+  const login = async (u, p) => cookieFrom(await call(e, '/login', {method: 'POST', form: {username: u, password: p}}));
+  return {e, DB, kv, adm: await login('Portal Admin', 'adminpass1234'), ali: await login('Alice', 'longpass1'), login};
+};
+
+await t('admin: realtor and anonymous cannot reach /admin; admin sees the user list', async () => {
+  const {e, adm, ali} = await adminSetup();
+  assert.match(await (await call(e, '/admin')).text(), /Sign in/);
+  assert.equal((await call(e, '/admin', {cookie: ali})).status, 403);
+  assert.equal((await call(e, '/admin/users/1/reset', {method: 'POST', cookie: ali})).status, 403);
+  const r = await call(e, '/admin', {cookie: adm}); assert.equal(r.status, 200);
+  const b = await r.text(); assert.match(b, /Alice/); assert.match(b, /Portal Admin/);
+  const s = await (await call(e, '/admin?q=winni', {cookie: adm})).text(); assert.match(s, /Alice/); assert.ok(!s.includes('<a href="/admin/users/1"><b>Portal Admin'));
+});
+
+await t('admin: create user shows temp password once, forces change, aliases saved, duplicate and bad names rejected', async () => {
+  const {e, DB, adm, login} = await adminSetup();
+  const r = await call(e, '/admin/users/create', {method: 'POST', cookie: adm, form: {username: 'New Realtor', office: 'Brandon', agent_match: 'new realtor', aliases: 'N Realtor\nnew r', portal_activo: '1'}});
+  assert.equal(r.status, 200); const b = await r.text();
+  const pw = b.match(/class="pw">([^<]+)</)[1]; assert.equal(pw.length, 12);
+  const row = DB._d.prepare("select * from users where username='New Realtor'").get();
+  assert.equal(row.must_change, 1); assert.equal(row.portal_activo, 1); assert.ok(row.password_hash.startsWith('pbkdf2$')); assert.ok(!row.password_hash.includes(pw));
+  assert.equal(DB._d.prepare('select count(*) n from agent_aliases where user_id=?').get(row.id).n, 2);
+  const ck = await login('New Realtor', pw); assert.ok(ck.startsWith('wrs_session='));
+  assert.equal((await call(e, '/', {cookie: ck})).headers.get('Location'), '/set-password');
+  assert.match(await (await call(e, '/admin/users/create', {method: 'POST', cookie: adm, form: {username: 'new realtor'}})).text(), /already exists/);
+  assert.match(await (await call(e, '/admin/users/create', {method: 'POST', cookie: adm, form: {username: '<b>'}})).text(), /2 to 60 characters/);
+  assert.equal(DB._d.prepare('select count(*) n from users').get().n, 3);
+  assert.ok(DB._d.prepare("select count(*) n from audit_log where action='admin_user_created'").get().n === 1);
+});
+
+await t('admin: edit, deactivate, reactivate, reset (old sessions die, must_change), self-protection, XSS escaped', async () => {
+  const {e, DB, adm, ali} = await adminSetup();
+  const ed = await call(e, '/admin/users/2/edit', {method: 'POST', cookie: adm, form: {office: '<script>x</script>', agent_match: 'alice smith', aliases: 'zed other, zed other\nAL', portal_activo: '1'}});
+  assert.equal(ed.status, 302);
+  assert.equal(DB._d.prepare('select count(*) n from agent_aliases where user_id=2').get().n, 2);
+  const page = await (await call(e, '/admin/users/2', {cookie: adm})).text(); assert.ok(!page.includes('<script>x</script>')); assert.match(page, /&lt;script&gt;/);
+  assert.match(await (await call(e, '/admin', {cookie: adm})).text(), /Portal on/);
+  assert.equal((await call(e, '/admin/users/2/active', {method: 'POST', cookie: adm, form: {to: '0'}})).status, 302);
+  assert.ok(!(await (await call(e, '/', {cookie: ali})).text()).includes('id="clkT"'));
+  assert.equal((await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}})).status, 200);
+  await call(e, '/admin/users/2/active', {method: 'POST', cookie: adm, form: {to: '1'}});
+  const ck = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}}));
+  const rs = await call(e, '/admin/users/2/reset', {method: 'POST', cookie: adm}); const pw = (await rs.text()).match(/class="pw">([^<]+)</)[1];
+  assert.ok(!(await (await call(e, '/', {cookie: ck})).text()).includes('id="clkT"'));
+  assert.equal((await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}})).status, 200);
+  const ck2 = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: pw}})); assert.equal((await call(e, '/', {cookie: ck2})).headers.get('Location'), '/set-password');
+  assert.equal((await call(e, '/admin/users/1/active', {method: 'POST', cookie: adm, form: {to: '0'}})).status, 400);
+  assert.equal((await call(e, '/admin/users/1/reset', {method: 'POST', cookie: adm})).status, 400);
+  assert.equal(DB._d.prepare('select active a from users where id=1').get().a, 1);
+  assert.equal((await call(e, '/admin/users/999', {cookie: adm})).status, 404);
+});
+
+await t('admin: cross-site POST refused', async () => {
+  const {e, DB, adm} = await adminSetup();
+  const r = await call(e, '/admin/users/2/active', {method: 'POST', cookie: adm, form: {to: '0'}, origin: 'https://evil.example'});
+  assert.equal(r.status, 403); assert.equal(DB._d.prepare('select active a from users where id=2').get().a, 1);
+});
+
+await t('maintenance: realtor sends, admin sees it in the inbox and resolves it; limits and escaping', async () => {
+  const {e, DB, adm, ali} = await adminSetup();
+  assert.match(await (await call(e, '/maintenance', {cookie: ali})).text(), /Request maintenance/);
+  assert.match(await (await call(e, '/', {cookie: ali})).text(), /Request Maintenance/);
+  assert.equal((await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {message: '  '}})).status, 400);
+  const ok = await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {address: '5 Elm St', message: '<img src=x onerror=alert(1)> post leaning'}});
+  assert.equal(ok.status, 302);
+  const inbox = await (await call(e, '/admin/maintenance', {cookie: adm})).text();
+  assert.match(inbox, /Alice/); assert.match(inbox, /5 Elm St/); assert.ok(!inbox.includes('<img src=x')); assert.match(inbox, /New \(1\)/);
+  assert.equal((await call(e, '/admin/maintenance', {cookie: ali})).status, 403);
+  assert.equal((await call(e, '/admin/maintenance/1/resolve', {method: 'POST', cookie: ali})).status, 403);
+  await call(e, '/admin/maintenance/1/resolve', {method: 'POST', cookie: adm});
+  assert.equal(DB._d.prepare('select status s from maintenance_requests').get().s, 'resolved');
+  assert.match(await (await call(e, '/admin/maintenance?s=resolved', {cookie: adm})).text(), /Resolved/);
+  for (let i = 0; i < 12; i++) await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {message: 'm' + i}});
+  assert.equal(DB._d.prepare('select count(*) n from maintenance_requests').get().n, 10);
+});
+
+await t('sheet fallback mode (no DB): /admin and /maintenance do not exist', async () => {
+  const {kv} = setup({users: USERS, rows: ROWS});
+  const ck = cookieFrom(await call(envOf(kv), '/login', {method: 'POST', form: {username: 'Alice', password: 'pw1234'}}));
+  assert.equal((await call(envOf(kv), '/admin', {cookie: ck})).status, 404);
+  assert.ok(!(await (await call(envOf(kv), '/', {cookie: ck})).text()).includes('Request Maintenance'));
+});
+
+await t('cache as text: cold and warm visits show the same rows; another agent mentioning my name in a note is not mine; no agent leaks', async () => {
+  const rows = [
+    mkRow('Alice Smith', '1 Own St', 'For Sale', '', 'n1'),
+    mkRow('Bob Jones', '2 Bob St', 'For Sale', '', 'asked by alice smith, tab\there'),
+    mkRow('Team Alice Smith / Co', '3 Team St', 'Fix', '', 'line\nbreak'),
+    mkRow('ALICE SMITH', '4 Upper St', 'For Sale', 'OCT 1-RP', ''),
+    mkRow('Carol', 'alice smith Ave', 'For Sale', '', ''),
+  ];
+  const {kv} = setup({users: [], rows}); const DB = makeDB(); addUser(DB, 'Alice', 'longpass1', {am: 'alice smith'});
+  const e = dEnv(kv, DB);
+  const ck = cookieFrom(await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}}));
+  const pick = async () => { const h = await (await call(e, '/', {cookie: ck})).text(); return ['1 Own St', '3 Team St', '4 Upper St', '2 Bob St', 'alice smith Ave'].map(a => h.includes(a)); };
+  const cold = await pick(); assert.ok(kv._m.has('sheet_v2')); assert.ok(!kv._m.has('sheet_data'));
+  const warm = await pick();
+  assert.deepEqual(cold, warm); assert.deepEqual(warm, [true, true, true, false, false]); // own rows (any case, team name) yes; Bob's note and Carol's street no
+  assert.ok((await (await call(e, '/onsite', {cookie: ck})).text()).includes('4 Upper St'));
+  assert.equal(kv._m.get('sheet_v2').split(String.fromCharCode(10)).length, rows.length + 1); // meta line + one line per row, even with tabs/newlines inside cells
+});
+
+console.log(`\n${passed} tests passed`);
