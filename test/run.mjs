@@ -510,6 +510,33 @@ await t('dashboard layout: map and charts share the top row; service card shows 
   const old = await (await call(e, '/admin', {cookie: adm})).text(); assert.ok(!/How old, by service/.test(old)); assert.match(old, /Signs on site by service/);
 });
 
+await t('dashboard: six equal KPI cards (clock first, maintenance last and small), the clock script runs, service chart uses columns, map notices sit below the list', async () => {
+  globalThis.__snap = SNAP; globalThis.__dashFail = false;
+  const {e, adm, ali, kv} = await adminSetup();
+  globalThis.__dash = DASH.concat([['area', 'W01', '10'], ['area', 'other', '2'], ['geo', 'located', '12'], ['geo', 'unplaced', '3'], ['geo', 'pending', '5']]); kv._m.delete('dash_v1');
+  const b = await (await call(e, '/admin', {cookie: adm})).text();
+  const kp = b.slice(b.indexOf('<div class="kpis">'), b.indexOf('<div class="body">'));
+  const order = ['Today in Winnipeg', 'Signs on site', 'In queue', 'Requests, last 30 days', 'Portal access', 'Maintenance requests'].map(x => kp.indexOf('<span class="lb">' + x));
+  assert.ok(order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), 'order ' + order);
+  assert.equal((kp.match(/<section class="card k|<a class="card k/g) || []).length, 6);
+  assert.ok(!/class="card k mt"/.test(kp)); assert.match(kp, /No new requests/);
+  assert.match(kp, /id="ck-t">\d{1,2}:\d{2}<\/span>/); assert.match(kp, /Week \d+ &middot; \d+ days left in 20\d\d/);
+  // run the clock script the page ships, with a fake document, at a known instant (Mon Dec 7 2026, 19:56 UTC; the expected local time comes from the same time zone data)
+  const code = /<script>(\(function\(\)\{var cp=[\s\S]*?)<\/script>/.exec(kp)[1], el = {}, doc = {getElementById: id => (el[id] = el[id] || {}), addEventListener() {}};
+  let tick; const vm = await import('node:vm');
+  vm.runInNewContext(code, {document: doc, Date: class extends Date { static now() { return Date.UTC(2026, 11, 7, 19, 56, 0); } }, Intl, setInterval: fn => { tick = fn; }});
+  const want = new Intl.DateTimeFormat('en-US', {timeZone: 'America/Winnipeg', hour: 'numeric', minute: '2-digit', hour12: true}).format(new Date(Date.UTC(2026, 11, 7, 19, 56))).split(/\s/);
+  tick(); assert.equal(el['ck-t'].textContent, want[0]); assert.equal(el['ck-p'].textContent, want[1]); assert.equal(el['ck-w'].textContent, 'Monday'); assert.equal(el['ck-d'].textContent, 'December 7, 2026');
+  assert.equal(el['ck-k'].textContent, 'Week 50 \u00b7 24 days left in 2026');
+  await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {message: 'leaning'}});
+  const m = await (await call(e, '/admin', {cookie: adm})).text();
+  assert.match(m, /class="card k mt"/); assert.match(m, /<div class="ft one"><b>Alice<\/b> leaning<\/div>/); assert.ok(!/class="req"/.test(m));
+  const svc = m.slice(m.indexOf('Requests by service'), m.indexOf('How long signs have been on site'));
+  assert.match(svc, /<svg class="chart"[^>]*aria-label="requests by service, last 30 days"/); assert.ok(!/class="sbr"/.test(svc)); assert.match(svc, /id="cg0"/);
+  const mc = m.slice(m.indexOf('class="card mapc"'));
+  assert.ok(mc.indexOf('class="arl"') < mc.indexOf('Mapping in progress') && mc.indexOf('class="arl"') < mc.indexOf('could not be placed'));
+});
+
 await t('dashboard map: set-up hint without GEO data; with data it draws the 12 areas with counts, percentages, progress and unplaced notes', async () => {
   globalThis.__snap = SNAP; globalThis.__dashFail = false;
   const {e, adm, kv} = await adminSetup();

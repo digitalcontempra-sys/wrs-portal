@@ -1,11 +1,12 @@
+import { clockParts } from './clock.js';
 import { AREA_IDS, AREA_NAMES, areaColor, areaMap } from './areamap.js';
 import { CACHE_TTL, SHEET_ID } from '../config.js';
 import { getGoogleToken } from '../shared/sheets.js';
 import { esc } from '../shared/security.js';
 import { icon } from '../ui/icons.js';
-import { AGE_RAMP, COLORS, columnChart, donut, fmt, serviceBars, sparkline, split, svcColor } from './charts.js';
+import { AGE_RAMP, COLORS, columnChart, donut, fmt, sparkline, split, svcColor } from './charts.js';
 import { adminShell } from './shell.js';
-import { fmtStamp, noteHTML } from './views.js';
+import { noteHTML } from './views.js';
 
 // ── DATA: the Apps Script writes ~90 precomputed rows to the DASHBOARD tab; this page only reads those. ──
 export const DASH_KEY = 'dash_v1';
@@ -125,7 +126,9 @@ const DASH_CSS = `
 .card{background:rgba(255,255,255,.94);-webkit-backdrop-filter:blur(16px) saturate(140%);backdrop-filter:blur(16px) saturate(140%);border:1px solid rgba(255,255,255,.65);border-radius:22px;padding:22px 24px;color:inherit;position:relative;min-width:0;box-shadow:0 14px 34px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.9)}
 .card h3{margin:0;font-size:16px;font-weight:700;letter-spacing:-.01em}
 .card .sub{margin:3px 0 16px;font-size:13px;font-weight:400;color:var(--quiet)}
-.kpis{display:grid;grid-template-columns:1.55fr repeat(4,minmax(0,1fr));gap:16px;align-items:stretch}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;align-items:stretch}
+@media(max-width:1649px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.k .nu small{font-size:15px;font-weight:600;color:#6b7280;letter-spacing:0}.k .ft.one{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .k{display:flex;flex-direction:column;padding:20px 22px;color:inherit}
 .k .top{display:flex;justify-content:space-between;align-items:center}
 .k .lb{font-size:13px;font-weight:500;color:var(--quiet)}
@@ -168,7 +171,7 @@ a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),
 .mapi{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:22px;align-items:start}
 @container (max-width:640px){.mapi{grid-template-columns:minmax(0,1fr)}.mapw{max-width:460px;margin:0 auto}}
 .amap{width:100%;height:auto;display:block;font-family:inherit}
-.arl{margin-top:0}.mapt .mapnote:first-child{margin-top:0}
+.arl{margin-top:0}.mapt .mapnote{margin-top:12px;font-size:12.5px}
 .ar{display:grid;grid-template-columns:14px minmax(0,1fr) auto 42px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid #EEF0F4;font-size:14px}
 .ar i{width:14px;height:14px;border-radius:4px}.ar.sur i{background:repeating-linear-gradient(45deg,#D9DEE8 0 3px,#fff 3px 6px);border:1px solid #C9D0DE}
 .ar span small{display:block;font-size:12px;color:#6b7280;font-weight:400}.ar b{font-weight:700}.ar em{font-style:normal;color:#6b7280;text-align:right}
@@ -207,10 +210,10 @@ a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),
 .pane .ok{padding:14px 0;color:var(--quiet);font-size:13.5px}
 .pane .cta{margin-top:14px;width:100%}
 .stale{margin:0}
-@media(max-width:1499px){.pane .it:nth-child(n+6){display:none}.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}.kpis .mt,.kpis .k:nth-child(4),.kpis .k:nth-child(5){grid-column:span 2}}
-@media(max-width:1000px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis .k:nth-child(4),.kpis .k:nth-child(5){grid-column:auto}}
+@media(max-width:1499px){.pane .it:nth-child(n+6){display:none}}
+@media(max-width:1000px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:1000px){.c5,.c6,.c7{grid-column:span 12}}
-@media(max-width:560px){.kpis{grid-template-columns:1fr}.kpis .mt{grid-column:auto}.sbr{grid-template-columns:92px minmax(0,1fr)}.donut{width:160px;height:160px}}
+@media(max-width:560px){.kpis{grid-template-columns:1fr}.sbr{grid-template-columns:92px minmax(0,1fr)}.donut{width:160px;height:160px}}
 `;
 
 const tbl = (head, rows) => '<div class="tblwrap"><table class="tbl"><thead><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>'
@@ -231,12 +234,21 @@ export function renderDashboard(session, cache, stats, nowMs) {
   const bub = (ic, bg, fg) => '<span class="bub" style="background:' + bg + ';color:' + fg + '">' + icon(ic) + '</span>';
   const kpiTop = (label, ic, bg, fg) => '<div class="top"><span class="lb">' + label + '</span>' + bub(ic, bg, fg) + '</div>';
 
-  // Maintenance first and widest: the one card that asks for action.
-  const latest = (stats.latestMaint || []).map(r => '<div><span><b>' + esc(r.username) + '</b> ' + esc(String(r.address || r.message).slice(0, 50)) + '</span><em>' + fmtStamp(r.ts) + '</em></div>').join('');
-  const maint = '<section class="card k mt" aria-label="Maintenance requests">' + kpiTop('Maintenance requests', 'wrench', '#FFF1CC', '#854D0E')
+  // Maintenance: small like the others; it lights up (amber glow and pulse) only when something is waiting.
+  const lm = (stats.latestMaint || [])[0];
+  const maint = '<section class="card k' + (newCount ? ' mt' : '') + '" aria-label="Maintenance requests">' + kpiTop('Maintenance requests', 'wrench', '#FFF1CC', '#854D0E')
     + '<div class="row"><div class="nu">' + newCount + (newCount ? '<span class="pulse" aria-hidden="true"></span>' : '') + '</div></div>'
-    + (newCount ? '<div class="req">' + latest + '</div>' : '<div class="ft">No new requests from realtors.</div>')
+    + (newCount && lm ? '<div class="ft one"><b>' + esc(lm.username) + '</b> ' + esc(String(lm.address || lm.message).slice(0, 50)) + '</div>' : '<div class="ft">No new requests from realtors.</div>')
     + '<div class="kf"><a class="cta ' + (newCount ? 'solid' : 'line') + '" href="/admin/maintenance">Open inbox' + arrow + '</a></div></section>';
+
+  // Today in Winnipeg: rendered here, then kept ticking in the browser with the same function.
+  const cp = clockParts(nowMs);
+  const clock = '<section class="card k" aria-label="Today in Winnipeg">' + kpiTop('Today in Winnipeg', 'calendar', '#E6EDFF', '#1E40AF')
+    + '<div class="row"><div class="nu"><span id="ck-t">' + esc(cp.time) + '</span> <small id="ck-p">' + esc(cp.ampm) + '</small></div></div>'
+    + '<div class="ft"><b id="ck-w">' + esc(cp.weekday) + '</b>, <span id="ck-d">' + esc(cp.date) + '</span></div>'
+    + '<div class="kf q"><span id="ck-k">Week ' + cp.week + ' &middot; ' + cp.left + ' days left in ' + cp.year + '</span></div>'
+    + '<script>(function(){var cp=' + clockParts.toString() + ';function s(i,v){var e=document.getElementById(i);if(e)e.textContent=v}function tick(){var c=cp(Date.now());s("ck-t",c.time);s("ck-p",c.ampm);s("ck-w",c.weekday);s("ck-d",c.date);s("ck-k","Week "+c.week+" \u00b7 "+c.left+" days left in "+c.year)}setInterval(tick,15000);document.addEventListener("visibilitychange",tick)})();</script></section>';
+
   const linkCard = (href, label, ic, bg, fg, n, spark, ft, dl, cta) => '<a class="card k" href="' + href + '" target="_blank" rel="noopener" aria-label="' + esc(label) + ': ' + fmt(n) + '. Opens the list in a new tab">' + kpiTop(label, ic, bg, fg)
     + '<div class="row"><div class="nu">' + fmt(n) + '</div>' + spark + '</div><div class="ft">' + ft + '</div><div class="dl-w">' + dl + '</div><div class="kf"><span>' + cta + '</span>&rsaquo;</div></a>';
   const onsite = linkCard('/admin/signs', 'Signs on site', 'pin', '#E6EDFF', '#1E40AF', k.onsite_total, sparkline(ser && ser.onsite, COLORS.blue), fmt(k.agents_with_onsite) + ' realtors', delta(k.onsite_total, prev && prev.onsite, since), 'View all signs on site');
@@ -271,7 +283,7 @@ export function renderDashboard(session, cache, stats, nowMs) {
       + '<div class="ar sur"><i></i><span>Surroundings<small>Headingley, East and West St. Paul, Oakbank, Lorette and other towns</small></span><b>' + fmt(d.areaOther) + '</b><em>' + share(d.areaOther, placed) + '%</em></div>';
     const notes = (g.pending ? '<div class="mapnote"><b>Mapping in progress.</b> ' + fmt(g.located) + ' of ' + fmt(total) + ' signs located. Google allows about 1,000 address lookups a day, so the rest arrive over the next days.</div>' : '')
       + (g.unplaced ? '<div class="mapnote">' + fmt(g.unplaced) + ' signs could not be placed (street not found or too vague). They are not counted in any area. You can fix an address by hand in the GEO tab.</div>' : '');
-    mapCard = '<section class="card mapc" aria-label="Signs on site by area"><h3>Signs on site by area</h3><p class="sub">Winnipeg\'s twelve community areas. Percent of the signs located so far.</p><div class="mapi"><div class="mapw">' + areaMap(counts, placed) + '</div><div class="mapt">' + notes + '<div class="arl">' + rows + '</div></div></div></section>';
+    mapCard = '<section class="card mapc" aria-label="Signs on site by area"><h3>Signs on site by area</h3><p class="sub">Winnipeg\'s twelve community areas. Percent of the signs located so far.</p><div class="mapi"><div class="mapw">' + areaMap(counts, placed) + '</div><div class="mapt"><div class="arl">' + rows + '</div>' + notes + '</div></div></section>';
   }
 
   // Age of the signs by service: one 100% bar per service, same five colours as the donut.
@@ -287,7 +299,7 @@ export function renderDashboard(session, cache, stats, nowMs) {
   const hero = '<div class="hero">' + mapCard
     + '<div class="stack">'
     + '<section class="card"><h3>Requests per week</h3><p class="sub">New orders entered in the Sheet. The lighter column is the week in progress.</p>' + columnChart(weeks, 'requests') + '</section>'
-    + '<section class="card"><h3>Requests by service</h3><p class="sub">Last 30 days, share of all requests.</p>' + serviceBars(d.service30.map(x => ({label: x.label, n: x.n, color: svcColor(x.label)})), k.requests_30d) + '</section>' + '</div></div>';
+    + '<section class="card"><h3>Requests by service</h3><p class="sub">Last 30 days, share of all requests.</p>' + columnChart(d.service30.map(x => ({label: x.label, n: x.n, color: svcColor(x.label), sub: share(x.n, k.requests_30d) + '%'})), 'requests', {live: false, color: true, sub: true, aria: 'by service, last 30 days'}) + '</section>' + '</div></div>';
 
   const main = '<div class="main-col">'
     + '<div class="g eq"><section class="card c6"><h3>How long signs have been on site</h3><p class="sub">Median ' + fmt(k.onsite_median_days) + ' days, oldest ' + fmt(k.onsite_oldest_days) + ' days. Darker means older.</p>'
@@ -301,7 +313,7 @@ export function renderDashboard(session, cache, stats, nowMs) {
   const body = '<div class="dash">' + noteHTML('ok', stats.note) + stale
     + '<div class="dh"><div><h2>Dashboard</h2><div class="sub">Updated ' + esc(ago(age)) + '. Signs shown are installed and not yet removed, as recorded in the Sheet.</div></div>'
     + '<form class="finder" method="GET" action="/admin/users"><input type="search" name="q" placeholder="Find a realtor, office or Sheet name" aria-label="Find a realtor"><button class="cta solid" type="submit">Search</button></form></div>'
-    + '<div class="kpis">' + maint + onsite + queue + reqs + portal + '</div>'
+    + '<div class="kpis">' + clock + onsite + queue + reqs + portal + maint + '</div>'
     + '<div class="body">' + hero + main + attn + '</div></div><style>' + DASH_CSS + '</style>';
   return adminShell(session, 'dash', body, newCount);
 }

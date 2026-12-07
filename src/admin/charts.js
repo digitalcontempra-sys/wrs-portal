@@ -24,19 +24,28 @@ function niceMax(v) {
 }
 
 // Columns with the value printed above each one. The last item is the period in progress (drawn lighter).
-export function columnChart(items, unit) {
-  const W = 640, H = 270, L = 38, R = 10, T = 30, B = 30, n = items.length;
+// Rounded gradient columns with the value on top. items: [{label, n, color?, sub?}]. opt.live (default true): the last column is
+// "in progress" (lighter, dashed). opt.color: each column has its own colour. opt.sub: a small text under the value (e.g. a share).
+const mix = (hex, t) => '#' + [1, 3, 5].map(k => Math.round(parseInt(hex.slice(k, k + 2), 16) * (1 - t) + 255 * t).toString(16).padStart(2, '0')).join('');
+export function columnChart(items, unit, opt = {}) {
+  const live0 = opt.live !== false, sub = !!opt.sub;
+  const W = 640, L = 38, R = 10, T = sub ? 46 : 30, B = sub ? 44 : 30, H = 240 + B, n = items.length;
   if (!n) return '<p class="muted">Nothing to show.</p>';
   const top = niceMax(Math.max(...items.map(i => i.n))), slot = (W - L - R) / n, bw = Math.min(34, slot * 0.62), y = v => T + (1 - v / top) * (H - T - B);
   const grid = [0, 1, 2, 3, 4].map(k => { const v = top * k / 4, yy = y(v); return '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + f1(yy) + '" y2="' + f1(yy) + '" stroke="#E6E6EA" stroke-width="1"' + (k ? ' stroke-dasharray="3 4"' : '') + '/><text x="' + (L - 8) + '" y="' + f1(yy + 4) + '" text-anchor="end" class="ax">' + fmt(v) + '</text>'; }).join('');
+  const defs = opt.color ? items.map((it, i) => '<linearGradient id="cg' + i + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + mix(it.color, 0.22) + '"/><stop offset="1" stop-color="' + it.color + '"/></linearGradient>').join('')
+    : '<linearGradient id="colg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A78E6"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient>';
   const cols = items.map((it, i) => {
-    const cx = L + slot * i + slot / 2, h = Math.max(2, (H - B) - y(it.n)), x0 = cx - bw / 2, y0 = H - B - h, r = Math.min(7, bw / 2, h), live = i === n - 1;
+    const cx = L + slot * i + slot / 2, h = Math.max(2, (H - B) - y(it.n)), x0 = cx - bw / 2, y0 = H - B - h, r = Math.min(7, bw / 2, h), live = live0 && i === n - 1;
     const path = 'M' + f1(x0) + ' ' + f1(H - B) + 'V' + f1(y0 + r) + 'Q' + f1(x0) + ' ' + f1(y0) + ' ' + f1(x0 + r) + ' ' + f1(y0) + 'H' + f1(x0 + bw - r) + 'Q' + f1(x0 + bw) + ' ' + f1(y0) + ' ' + f1(x0 + bw) + ' ' + f1(y0 + r) + 'V' + f1(H - B) + 'Z';
-    return '<g><path d="' + path + '" fill="' + (live ? '#B4C8FA' : 'url(#colg)') + '"' + (live ? ' stroke="#4A78E6" stroke-width="1.5" stroke-dasharray="4 3"' : '') + '><title>' + esc(it.label) + (live ? ' (in progress)' : '') + ': ' + fmt(it.n) + ' ' + esc(unit) + '</title></path>'
-      + '<text x="' + f1(cx) + '" y="' + f1(y0 - 7) + '" text-anchor="middle" class="vl">' + fmt(it.n) + '</text>'
-      + '<text x="' + f1(cx) + '" y="' + (H - 9) + '" text-anchor="middle" class="ax">' + esc(it.label) + '</text></g>';
+    const words = String(it.label).split(' '), lines = words.length > 1 && String(it.label).length > 9 ? [words.slice(0, Math.ceil(words.length / 2)).join(' '), words.slice(Math.ceil(words.length / 2)).join(' ')] : [String(it.label)];
+    const small = lines.some(l => l.length > 11) ? ' style="font-size:10px"' : '';
+    return '<g><path d="' + path + '" fill="' + (live ? '#B4C8FA' : opt.color ? 'url(#cg' + i + ')' : 'url(#colg)') + '"' + (live ? ' stroke="#4A78E6" stroke-width="1.5" stroke-dasharray="4 3"' : '') + '><title>' + esc(it.label) + (live ? ' (in progress)' : '') + ': ' + fmt(it.n) + ' ' + esc(unit) + (it.sub ? ' (' + esc(it.sub) + ')' : '') + '</title></path>'
+      + '<text x="' + f1(cx) + '" y="' + f1(y0 - (sub ? 21 : 7)) + '" text-anchor="middle" class="vl">' + fmt(it.n) + '</text>'
+      + (sub ? '<text x="' + f1(cx) + '" y="' + f1(y0 - 7) + '" text-anchor="middle" class="ax">' + esc(it.sub || '') + '</text>' : '')
+      + lines.map((l, k) => '<text x="' + f1(cx) + '" y="' + (H - B + 17 + k * 13) + '" text-anchor="middle" class="ax"' + small + '>' + esc(l) + '</text>').join('') + '</g>';
   }).join('');
-  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(unit) + ' per week"><defs><linearGradient id="colg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4A78E6"/><stop offset="1" stop-color="#1D4ED8"/></linearGradient></defs>' + grid + cols + '</svg>';
+  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(unit) + (opt.aria ? ' ' + esc(opt.aria) : ' per week') + '"><defs>' + defs + '</defs>' + grid + cols + '</svg>';
 }
 
 // Donut with a 2px surface gap between segments. segs: [{label, n, color}]
