@@ -19,7 +19,7 @@ var SEC_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "strict-origin-when-cross-origin",
-  "Content-Security-Policy": "default-src 'none'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+  "Content-Security-Policy": "default-src 'none'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; font-src data:; script-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 };
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -909,6 +909,8 @@ var DASH_CSS = `
 .dl-w{min-height:16px}
 .k .kf{margin-top:auto;padding-top:6px;font-size:14px;font-weight:600;color:var(--blue-ink);display:flex;justify-content:space-between;align-items:center}
 .k .kf.q{color:var(--quiet);font-weight:500}
+@font-face{font-family:Doto;font-weight:900;font-display:swap;src:url(data:font/woff2;base64,d09GMgABAAAAAALQAA0AAAAAG9wAAAJ8AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGhYGYD9TVEFUMgBSEQgKsTSrTAE2AiQDHgscAAQgBWwHIBvxFyAuBux2YmquivlF8WfQN3hDsSSFETy/37c55751TZo2CSahiCVteEhETwtRJVn/EGmUKp7E292dlrbcO0+5HR63WIgogP/cdWFvkWX40+48lUTbMo3T8sso2zmna1FYDRvY6uG1CPP//2r6DUZHZGMcghGZ9nvb3qzUChxJFGgInUADC6gevT80kWo214b+8uMyRoSH3LqbQC8ghdArNHmgXNJGrubBleWj443lyM7u7Onuyiyd2YEw/y9qaak1XpmxubQqUS5FQ0D8zoMZhNApMSqwIPfv8Q5w5mR7EEIKgaFyCSQKRhWBUY3taNcIacbmWjFjqdb6FYEGvdr16NYoOnVIbUKIWg0g9IFp3KF7B9X9GNAAug0Z1m9Anx4DGDCgd2g+oVh9kpx7Cpefm51/VqRLRyrx/ZbsbiKjgmqk3pcXx4i9narlRkazL9CEc39gI36wYOkl1VAkHgbJpPOqaXw61KD87UtnwkPh85L+xM0HzX5HgN/B0kuUbtUSvhEYtMt/P77FdWv1UeX61S342gD52vWZcbXlKbrXPhF+K9dafrwDS1ixdTOu9RzrI+g9ReoneBQ8dwR8fCWHxOx4KlfI+Ar91tqqXCckZaItPNdDxP/8Oy6ohAft59IDOguzzfAn1v0HJ8YPE5jWRI9P1OxhdVj78/lr8Zrkn7zFE8XvBvObgk+uMBG/IYCzLwWC57f3NbD1j8nlC7y707Xg89YHrI/i5Qu0SxCUViXyAHQ6vpUvZp7x24rBbocjsywG+mLFsMvp7VpjvSKaLqmfx2BIt/5QMGzyttBr0X6i+qbksMvXmg3B9i3FIq4rEl3VPBqod62EAwAA) format('woff2')}
+#ck-t{font-family:Doto,'Courier New',monospace;font-weight:900;letter-spacing:0}
 .k.kc .nu{font-size:60px}.k.kc .nu small{font-size:28px}.k.kc .kf{margin-top:0;padding-top:8px;font-size:14px;color:#48484a;font-weight:600}
 a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),0 0 28px rgba(74,120,230,.45)}
 .spark{width:104px;height:36px;flex:none}
