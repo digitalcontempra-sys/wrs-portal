@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import worker from '../worker.js';
+import {signLine} from '../src/shared/signline.js';
 
 // ---- test fixtures --------------------------------------------------------
 const kp = await crypto.subtle.generateKey(
@@ -35,6 +36,7 @@ function setup({users, rows, sheetError = false}) {
     if (url.includes(':append')) { calls.appends.push(JSON.parse(opts.body).values[0]); return json({ok: true}); }
     if (opts.method === 'PUT') { calls.puts.push(JSON.parse(opts.body).values[0]); return json({ok: true}); }
     if (url.includes('values:batchGet')) { calls.dash = (calls.dash || 0) + 1; if (globalThis.__dashFail) return json({error: {message: 'boom'}}); return json({valueRanges: [{values: globalThis.__dash || []}, {values: globalThis.__snap || []}]}); }
+    if (url.includes('/values/SIGNS')) { calls.signs = (calls.signs || 0) + 1; if (globalThis.__signsFail) return json({error: {message: 'no tab'}}); return json({values: globalThis.__signs || []}); }
     if (url.includes('/values/USERS')) return json({values: [['username', 'password', 'agent_match', 'office'], ...users]});
     if (url.includes('/values/Infinity')) return json({values: [HDR, ...rows]});
     return json({});
@@ -460,7 +462,7 @@ const DASH = [['kind','key','value','extra1','extra2','extra3','extra4'],
   ['kpi','agents_with_onsite','1161'],['kpi','onsite_gt90','2350'],['kpi','onsite_gt365','1302'],['kpi','onsite_median_days','400'],['kpi','onsite_oldest_days','780'],
   ['bucket','0-30 days','300'],['bucket','Over 1 year','1302'],['weekly','12/7/2026','50'],['weekly','2026-11-30','120'],
   ['service30','For Sale','500'],['onsite_service','For Rent','57'],
-  ['top_agent','1','<b>Evil</b> Agent','40','Main','700'],['top_office','1','Big Office','200','30','500'],['queue_item','1','1 Old St','Bob Jones','Remove','544','Main']];
+  ['top_agent','1','<b>Evil</b> Agent','40','Main','700'],['top_office','1','Big Office','200','30','500'],['attn_queue','1','1 Old St','Bob Jones','Remove','544','Main'],['attn_remove','1','2 Rem St','Bob Jones','Remove','544','Main'],['attn_old','1','<i>Old</i> Sign','Ann','For Sale','700','Main']];
 const SNAP = [['date','onsite','queue'],['2026-12-05','3100','140'],['2026-12-06','3150','133'],['2026-12-07','3161','131']];
 await t('dashboard: KPIs, trend arrows, escaping, 5-minute cache, stale copy on error, empty state', async () => {
   globalThis.__dash = DASH; globalThis.__snap = SNAP; globalThis.__dashFail = false;
@@ -473,12 +475,21 @@ await t('dashboard: KPIs, trend arrows, escaping, 5-minute cache, stale copy on 
   assert.match(b, /Dec 7/); assert.match(b, />1 of 1161|of 1,161 realtors/);
   assert.ok(!b.includes('<b>Evil</b>')); assert.match(b, /&lt;b&gt;Evil/);
   assert.ok(!/class="pulse"/.test(b));
+  assert.match(b, /<a class="card k" href="\/admin\/signs" target="_blank" rel="noopener"/); assert.match(b, /href="\/admin\/signs\?view=queue"[^>]*target="_blank"/);
+  assert.match(b, /View all signs on site/); assert.match(b, /id="at1"/); assert.match(b, /View all<\/a>|View all \(90\)/);
+  assert.match(b, /href="\/admin\/signs\?view=queue&min=30"/); assert.match(b, /href="\/admin\/signs\?view=queue&service=Remove"/); assert.match(b, /href="\/admin\/signs\?min=365"/);
+  assert.ok(!b.includes('Where the list stands')); assert.ok(!b.includes('<i>Old</i>')); assert.match(b, /&lt;i&gt;Old/); assert.match(b, /No new requests/);
+  assert.ok(!/Oldest requests in the queue/.test(b));
   await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {message: 'leaning'}});
-  assert.match(await (await call(e, '/admin', {cookie: adm})).text(), /class="pulse"/);
+  const withM = await (await call(e, '/admin', {cookie: adm})).text(); assert.match(withM, /class="pulse"/); assert.match(withM, /Open inbox/); assert.match(withM, /<b>Alice<\/b> leaning/);
   const key = [...kv._m.keys()].find(k => k === 'dash_v1'); assert.ok(key);
   const old = JSON.parse(kv._m.get('dash_v1')); old.ts -= 1000; kv._m.set('dash_v1', JSON.stringify(old));
   globalThis.__dashFail = true;
   const st = await call(e, '/admin', {cookie: adm}); assert.equal(st.status, 200); assert.match(await st.text(), />3,161</);
+  const many = DASH.concat(Array.from({length: 15}, (_, i) => ['top_agent', String(i + 2), 'Agent ' + i, '5', 'Main', '9']), Array.from({length: 15}, (_, i) => ['top_office', String(i + 2), 'Office ' + i, '5', '2', '9']));
+  globalThis.__dash = many; globalThis.__dashFail = false; kv._m.delete('dash_v1');
+  const top = await (await call(e, '/admin', {cookie: adm})).text();
+  assert.equal((top.match(/<td><a href="\/admin\/users\?q=/g) || []).length, 10); assert.equal((top.match(/<td>Office \d+<\/td>|<td>Big Office<\/td>/g) || []).length, 10);
   kv._m.delete('dash_v1'); globalThis.__dash = []; globalThis.__dashFail = false;
   assert.match(await (await call(e, '/admin', {cookie: adm})).text(), /No data yet/);
 });
@@ -495,6 +506,44 @@ await t('admin lands on the dashboard: login, and the realtor pages, all go to /
   assert.equal((await call(e, '/', {cookie: ali})).status, 200);
   const prof = await (await call(e, '/profile', {cookie: adm})).text();
   assert.match(prof, /title="Dashboard"/); assert.ok(!/title="Home"><svg/.test(prof));
+});
+
+const mkSigns = rows => {
+  const sorted = rows.filter(r => r[0] === 'onsite' || r[0] === 'queue');
+  const services = [...new Set(sorted.map(r => r[4]))].sort();
+  return [[JSON.stringify({counts: {onsite: sorted.filter(r => r[0] === 'onsite').length, queue: sorted.filter(r => r[0] === 'queue').length}, services})]].concat(sorted.map(r => [signLine(...r)]));
+};
+const SIGNS_ROWS = [
+  ['onsite',700,'Jan 6 2025','2 B St','For Sale','Bob Roe','RLP'],['queue',67,'Oct 1 2026','2 B St','Remove','Bob Roe','RLP'],
+  ['onsite',17,'Nov 20 2026','<img src=x onerror=alert(1)>','For Sale','Ann Lee, Jr','Remax'],['onsite',6,'Dec 1 2026','=HYPERLINK("x")','For Rent','Cy Doe','RLP'],['onsite','','Nov 2 2206','6 F St','For Sale','Dee Fox','Remax'],['ignored',1,'x','y','z','a','b']];
+await t('signs list: auth, views, filters, search, escaping, pagination, CSV safety, cache and missing tab', async () => {
+  globalThis.__signs = mkSigns(SIGNS_ROWS); globalThis.__signsFail = false;
+  const {e, adm, ali, kv} = await adminSetup();
+  assert.equal((await call(e, '/admin/signs', {cookie: ali})).status, 403);
+  assert.equal((await call(e, '/admin/signs.csv', {cookie: ali})).status, 403);
+  assert.match(await (await call(e, '/admin/signs', {})).text(), /Sign in/);
+  const on = await (await call(e, '/admin/signs', {cookie: adm})).text();
+  assert.match(on, /On site <b>4<\/b>/); assert.match(on, /In queue <b>1<\/b>/); assert.match(on, /1 to 4 of 4/);
+  assert.ok(!on.includes('<img src=x')); assert.match(on, /&lt;img src=x/); assert.ok(!on.includes('>ignored<'));
+  assert.ok(on.indexOf('2 B St') < on.indexOf('6 F St')); assert.match(on, /no date/);
+  const q = await (await call(e, '/admin/signs?view=queue', {cookie: adm})).text(); assert.match(q, /1 to 1 of 1/); assert.match(q, /Remove/);
+  assert.match(await (await call(e, '/admin/signs?min=365', {cookie: adm})).text(), /1 to 1 of 1/);
+  assert.match(await (await call(e, '/admin/signs?min=30', {cookie: adm})).text(), /1 to 1 of 1/);
+  assert.match(await (await call(e, '/admin/signs?service=For%20Rent', {cookie: adm})).text(), /1 to 1 of 1/);
+  assert.match(await (await call(e, '/admin/signs?q=ann%20lee', {cookie: adm})).text(), /1 to 1 of 1/);
+  assert.match(await (await call(e, '/admin/signs?min=999&service=Nope&p=-3', {cookie: adm})).text(), /1 to 4 of 4/);
+  assert.match(await (await call(e, '/admin/signs?q=zzz', {cookie: adm})).text(), /No signs match/);
+  const csv = await call(e, '/admin/signs.csv', {cookie: adm}); assert.match(csv.headers.get('Content-Type'), /text\/csv/); assert.match(csv.headers.get('Content-Disposition'), /attachment/);
+  const ct = await csv.text(); assert.match(ct, /^Status,Days,Requested,Address,Service,Realtor,Office\r\n/); assert.match(ct, /"Ann Lee, Jr"/); assert.match(ct, /'=HYPERLINK\(""x""\)/); assert.ok(!/,=HYPERLINK/.test(ct));
+  assert.equal(ct.trim().split('\r\n').length, 5);
+  assert.ok(kv._m.has('signs_v1'));
+  const big = []; for (let i = 0; i < 120; i++) big.push(['onsite', i, 'Nov 1 2026', i + ' Long St', 'For Sale', 'Agent ' + i, 'Off']);
+  globalThis.__signs = mkSigns(big); kv._m.delete('signs_v1');
+  const p2 = await (await call(e, '/admin/signs?p=2', {cookie: adm})).text(); assert.match(p2, /51 to 100 of 120/); assert.match(p2, /p=3/); assert.match(p2, /href="\/admin\/signs"[^>]*>Previous/);
+  assert.match(await (await call(e, '/admin/signs?p=3', {cookie: adm})).text(), /101 to 120 of 120/);
+  kv._m.delete('signs_v1'); globalThis.__signsFail = true;
+  assert.match(await (await call(e, '/admin/signs', {cookie: adm})).text(), /not ready yet/);
+  assert.equal((await call(e, '/admin/signs.csv', {cookie: adm})).status, 404);
 });
 
 await t('sheet fallback mode (no DB): /admin and /maintenance do not exist', async () => {
