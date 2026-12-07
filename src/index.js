@@ -1,4 +1,5 @@
 import { adminRoutes } from './admin/routes.js';
+import { adminShell } from './admin/shell.js';
 import { LEAFLET_CSS, LEAFLET_JS } from './assets/leaflet.js';
 import { SERVICES, SESSION_TTL } from './config.js';
 import { geocodeAddress } from './geo/geocode.js';
@@ -291,6 +292,10 @@ export default {
           + '<label for="cf">Confirm new password</label><input id="cf" type="password" name="confirm_password" autocomplete="new-password" />'
           + '<button class="btn block dark" type="submit">Save changes</button>'
           + '</form></div>';
+        if (DB && session.role === 'admin') {
+          const nn = (await DB.prepare("SELECT COUNT(*) AS n FROM maintenance_requests WHERE status = 'new'").bind().first()).n;
+          return html(adminShell(session, 'profile', body.replace('<div class="panel">', '<div class="panel" style="max-width:560px">'), nn));
+        }
         return html(pageShell(session,'profile',...counts,body));
       }
 
