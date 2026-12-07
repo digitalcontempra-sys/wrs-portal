@@ -514,6 +514,7 @@ function topbar(session) {
     + '<div class="of">' + esc(session.office) + '</div></div></a>'
     + '<nav class="tools">'
     + '<a class="tool" href="/" title="Home">' + icon('home') + '<span>Home</span></a>'
+    + (session.role === 'admin' ? '<a class="tool" href="/admin" title="Admin">' + icon('building') + '<span>Admin</span></a>' : '')
     + '<a class="tool" href="/profile" title="My profile">' + icon('user') + '<span>Profile</span></a>'
     + '<a class="tool" href="/logout" title="Sign out">' + icon('logout') + '<span>Sign out</span></a>'
     + '</nav></div></header>';
@@ -532,7 +533,7 @@ function heroHTML(q, o, h) {
     + '</div></section>';
 }
 
-function navHTML(page, q, o, h) {
+function navHTML(page, q, o, h, maint) {
   const t = (href, key, label, ic, count) =>
     '<a href="' + href + '"' + (page === key ? ' class="on" aria-current="page"' : '') + '>' + icon(ic) + label
     + (count === null ? '' : '<span class="ct">' + count + '</span>') + '</a>';
@@ -542,7 +543,8 @@ function navHTML(page, q, o, h) {
     + t('/onsite', 'onsite', 'On Site', 'map', o)
     + t('/history', 'history', 'History', 'calendar', h)
     + '</nav>'
-    + '<a class="btn" href="/request">' + icon('plus') + 'Service request</a></div>';
+    + '<div class="acts"><a class="btn" href="/request">' + icon('plus') + 'Service request</a>'
+    + (maint ? '<a class="btn ghost" href="/maintenance">' + icon('wrench') + 'Request Maintenance</a>' : '') + '</div></div>';
 }
 
 function clockScript() {
@@ -560,10 +562,10 @@ function pageShell(session, page, q, o, h, body) {
   const dash = page === 'active' || page === 'queue' || page === 'onsite' || page === 'history';
   const leaflet = page === 'onsite' ? '<link rel="stylesheet" href="/assets/leaflet.css?v=1.9.4">' : '';
   return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-    + '<title>Where Realtors Shop Portal</title><style>' + BASE_CSS + '</style>' + leaflet + '</head><body>'
+    + '<title>Where Realtors Shop Portal</title><style>' + BASE_CSS + ADMIN_CSS + '</style>' + leaflet + '</head><body>'
     + topbar(session)
     + '<main class="wrap">'
-    + (dash ? heroHTML(q, o, h) + navHTML(page, q, o, h) : '<div style="height:20px"></div>')
+    + (dash ? heroHTML(q, o, h) + navHTML(page, q, o, h, session.maint) : '<div style="height:20px"></div>')
     + body
     + '</main>' + (dash ? clockScript() : '') + '</body></html>';
 }
@@ -840,6 +842,277 @@ async function geocodeAddress(address) {
 
 
 // ── MAIN HANDLER ─────────────────────────────────────────────
+// ── ADMIN PANEL + MAINTENANCE REQUESTS (D1 only; these routes never touch the Sheet) ──
+const ADMIN_CSS = `
+.panel.wide{max-width:1040px}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}.btn.ghost:hover{background:#f0f0f3}
+.btn.sm{padding:6px 13px;font-size:13px}
+.btn.danger{background:var(--red-ink)}.btn.danger:hover{background:#7f2222}
+.atabs{display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap}
+.atabs a{padding:8px 16px;border-radius:999px;font-size:14px;font-weight:600;background:#fff;border:1px solid var(--line);color:#3a3a3c}
+.atabs a.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tblwrap{overflow-x:auto;margin:0 -6px}
+table.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;font-size:12px;font-weight:600;color:var(--quiet);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl td{padding:11px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl tr:last-child td{border-bottom:0}
+.chip{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--gray-soft);color:#3a3a3c;white-space:nowrap}
+.chip.ok{background:var(--green-soft);color:var(--green-ink)}.chip.warn{background:var(--amber-soft);color:var(--amber-ink)}
+.chip.off{background:var(--red-soft);color:var(--red-ink)}.chip.blue{background:var(--blue-soft);color:var(--blue-ink)}
+.pw{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:24px;letter-spacing:.06em;background:var(--gray-soft);border-radius:var(--r-sm);padding:16px;text-align:center;user-select:all;margin:14px 0;word-break:break-all}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+.muted{color:var(--quiet);font-size:13px}
+.msg{border-top:1px solid var(--line);padding:14px 0}
+.msg:first-of-type{border-top:0}
+.chk{display:flex;gap:8px;align-items:center;margin:14px 0;font-size:14px}
+.chk input{width:auto;margin:0}
+details.newu summary{cursor:pointer;font-weight:600;font-size:15px}
+details.newu[open] summary{margin-bottom:14px}
+.searchrow{display:flex;gap:8px;margin:0 0 16px}.searchrow input{margin:0;flex:1}
+.inl{display:inline}
+@media(max-width:620px){.grid2{grid-template-columns:1fr}.acts{width:100%}.acts .btn{flex:1}}
+`;
+
+const TEMP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+function tempPassword() {
+  const n = TEMP_ALPHABET.length, limit = 256 - (256 % n);
+  let out = '';
+  while (out.length < 12) {
+    for (const b of crypto.getRandomValues(new Uint8Array(24))) if (b < limit && out.length < 12) out += TEMP_ALPHABET[b % n];
+  }
+  return out;
+}
+function fmtStamp(s) {
+  if (!s) return 'Never';
+  const d = new Date(String(s).replace(' ', 'T') + 'Z');
+  if (isNaN(d.getTime())) return esc(s);
+  return new Intl.DateTimeFormat('en-US', {timeZone: 'America/Winnipeg', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}).format(d);
+}
+function parseAliases(text) {
+  const seen = new Set(), out = [];
+  for (const p of String(text || '').split(/[\n,;]+/)) {
+    const a = p.trim().slice(0, 100);
+    if (a && !seen.has(a.toLowerCase()) && out.length < 20) { seen.add(a.toLowerCase()); out.push(a); }
+  }
+  return out;
+}
+function sameOrigin(request, url) {
+  const o = request.headers.get('Origin');
+  if (o) return o === url.origin;
+  return request.headers.get('Sec-Fetch-Site') !== 'cross-site';
+}
+
+const ADMIN_MSGS = {
+  edited: 'Changes saved.', activated: 'User reactivated.', deactivated: 'User deactivated. They can no longer sign in.',
+  resolved: 'Marked as resolved.', reopened: 'Reopened.',
+};
+
+function adminTabs(on, newCount) {
+  return '<nav class="atabs" aria-label="Admin sections">'
+    + '<a href="/admin"' + (on === 'users' ? ' class="on" aria-current="page"' : '') + '>Users</a>'
+    + '<a href="/admin/maintenance"' + (on === 'maint' ? ' class="on" aria-current="page"' : '') + '>Maintenance' + (newCount ? ' (' + newCount + ')' : '') + '</a></nav>';
+}
+const noteHTML = (kind, text) => text ? '<div class="notice ' + kind + '" role="' + (kind === 'err' ? 'alert' : 'status') + '">' + icon(kind === 'err' ? 'alert' : 'check') + '<span>' + esc(text) + '</span></div>' : '';
+
+function userStatusChip(u) {
+  if (!u.active) return '<span class="chip off">Inactive</span>';
+  if (u.must_change) return '<span class="chip warn">Must choose password</span>';
+  return '<span class="chip ok">Active</span>';
+}
+
+function renderAdminUsers(session, users, aliasMap, q, newCount, note, err, form) {
+  form = form || {};
+  const rows = users.map(u => {
+    const al = (aliasMap.get(u.id) || []);
+    return '<tr><td><a href="/admin/users/' + u.id + '"><b>' + esc(u.username) + '</b></a>' + (u.role === 'admin' ? ' <span class="chip blue">Admin</span>' : '') + '</td>'
+      + '<td>' + esc(u.office) + '</td>'
+      + '<td>' + (u.agent_match ? esc(u.agent_match) : '<span class="muted">none</span>') + (al.length ? '<div class="muted">+ ' + al.map(esc).join(', ') + '</div>' : '') + '</td>'
+      + '<td>' + userStatusChip(u) + (u.portal_activo ? ' <span class="chip">Portal on</span>' : '') + '</td>'
+      + '<td>' + fmtStamp(u.last_login_at) + '</td><td>' + (u.login_count || 0) + '</td>'
+      + '<td><a class="btn ghost sm" href="/admin/users/' + u.id + '">Edit</a></td></tr>';
+  }).join('') || '<tr><td colspan="7" class="muted">No users match.</td></tr>';
+  const body = '<div class="panel wide">' + adminTabs('users', newCount) + noteHTML('ok', note) + noteHTML('err', err)
+    + '<h2>Users</h2><div class="sub">' + users.length + ' shown. Realtors sign in with the name below.</div>'
+    + '<details class="newu panel" style="max-width:none;box-shadow:none;border:1px solid var(--line);margin:0 0 18px"' + (err && form.username !== undefined ? ' open' : '') + '><summary>New user</summary>'
+    + '<form method="POST" action="/admin/users/create"><div class="grid2">'
+    + '<div><label for="nu">Sign-in name</label><input id="nu" name="username" maxlength="60" required value="' + esc(form.username || '') + '"></div>'
+    + '<div><label for="no">Office</label><input id="no" name="office" maxlength="100" value="' + esc(form.office || '') + '"></div>'
+    + '<div><label for="na">Name in the Sheet <span class="opt">(Agent column)</span></label><input id="na" name="agent_match" maxlength="100" value="' + esc(form.agent_match || '') + '"></div>'
+    + '<div><label for="nl">Other names in the Sheet <span class="opt">(one per line)</span></label><textarea id="nl" name="aliases" rows="2" maxlength="600">' + esc(form.aliases || '') + '</textarea></div></div>'
+    + '<label class="chk"><input type="checkbox" name="portal_activo" value="1"' + (form.portal_activo ? ' checked' : '') + '> Portal enabled for this realtor</label>'
+    + '<button class="btn" type="submit">Create user and show temporary password</button></form></details>'
+    + '<form class="searchrow" method="GET" action="/admin"><input type="search" name="q" placeholder="Search name, office or Sheet name" value="' + esc(q) + '" aria-label="Search users"><button class="btn dark" type="submit">Search</button></form>'
+    + '<div class="tblwrap"><table class="tbl"><thead><tr><th>Name</th><th>Office</th><th>Sheet name</th><th>Status</th><th>Last access</th><th>Logins</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+  return pageShell(session, 'admin', 0, 0, 0, body);
+}
+
+function renderAdminUserEdit(session, u, aliases, isSelf, newCount, note, err) {
+  const body = '<div class="panel wide"><p style="margin-bottom:14px"><a href="/admin" style="color:var(--quiet)">&larr; All users</a></p>' + noteHTML('ok', note) + noteHTML('err', err)
+    + '<h2>' + esc(u.username) + (u.role === 'admin' ? ' <span class="chip blue">Admin</span>' : '') + '</h2>'
+    + '<div class="sub">' + userStatusChip(u) + ' &middot; created ' + fmtStamp(u.created_at) + ' &middot; last access ' + fmtStamp(u.last_login_at) + ' &middot; ' + (u.login_count || 0) + ' sign-ins</div>'
+    + '<form method="POST" action="/admin/users/' + u.id + '/edit"><div class="grid2">'
+    + '<div><label for="eo">Office</label><input id="eo" name="office" maxlength="100" value="' + esc(u.office) + '"></div>'
+    + '<div><label for="ea">Name in the Sheet <span class="opt">(Agent column)</span></label><input id="ea" name="agent_match" maxlength="100" value="' + esc(u.agent_match) + '"></div></div>'
+    + '<label for="el">Other names in the Sheet <span class="opt">(one per line)</span></label><textarea id="el" name="aliases" rows="3" maxlength="600">' + esc(aliases.join('\n')) + '</textarea>'
+    + '<label class="chk"><input type="checkbox" name="portal_activo" value="1"' + (u.portal_activo ? ' checked' : '') + '> Portal enabled for this realtor</label>'
+    + '<button class="btn" type="submit">Save changes</button></form>'
+    + '<hr style="border:0;border-top:1px solid var(--line);margin:24px 0">'
+    + (isSelf ? '<p class="muted">This is your own account. Change your password from Profile; you cannot deactivate yourself.</p>'
+      : '<div class="acts">'
+        + '<form class="inl" method="POST" action="/admin/users/' + u.id + '/reset" onsubmit="return confirm(\'Create a new temporary password? Their current password and open sessions stop working.\')"><button class="btn ghost" type="submit">Reset password</button></form>'
+        + '<form class="inl" method="POST" action="/admin/users/' + u.id + '/active"' + (u.active ? ' onsubmit="return confirm(\'Deactivate this user? They will not be able to sign in.\')"' : '') + '><input type="hidden" name="to" value="' + (u.active ? '0' : '1') + '"><button class="btn ' + (u.active ? 'danger' : '') + '" type="submit">' + (u.active ? 'Deactivate' : 'Reactivate') + '</button></form></div>')
+    + '</div>';
+  return pageShell(session, 'admin', 0, 0, 0, body);
+}
+
+function renderTempPassword(session, title, username, pw, newCount) {
+  const body = '<div class="panel">' + '<h2>' + esc(title) + '</h2>'
+    + '<div class="sub">Temporary password for <b>' + esc(username) + '</b>. It is shown only once; copy it now and send it to them yourself.</div>'
+    + '<div class="pw">' + esc(pw) + '</div>'
+    + '<p class="muted" style="margin-bottom:18px">They will be asked to choose their own password the first time they sign in.</p>'
+    + '<a class="btn block dark" href="/admin">Back to users</a></div>';
+  return pageShell(session, 'admin', 0, 0, 0, body);
+}
+
+function renderMaintInbox(session, rows, filter, counts, note) {
+  const f = (key, label) => '<a href="/admin/maintenance?s=' + key + '"' + (filter === key ? ' class="on"' : '') + '>' + label + '</a>';
+  const items = rows.map(r => '<div class="msg"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b>' + esc(r.username) + '</b> <span class="muted">' + fmtStamp(r.ts) + '</span></div>'
+    + (r.status === 'new' ? '<span class="chip warn">New</span>' : '<span class="chip ok">Resolved ' + fmtStamp(r.resolved_at) + '</span>') + '</div>'
+    + (r.address ? '<div style="margin-top:6px"><span class="muted">Address:</span> ' + esc(r.address) + '</div>' : '')
+    + '<div style="margin:6px 0 10px;white-space:pre-wrap">' + esc(r.message) + '</div>'
+    + '<form method="POST" action="/admin/maintenance/' + r.id + '/' + (r.status === 'new' ? 'resolve' : 'reopen') + '"><button class="btn ghost sm" type="submit">' + (r.status === 'new' ? 'Mark resolved' : 'Reopen') + '</button></form></div>').join('')
+    || '<div class="empty" style="box-shadow:none;padding:30px 0"><h3>Nothing here</h3><p>Maintenance requests from realtors will show up in this list.</p></div>';
+  const body = '<div class="panel wide">' + adminTabs('maint', counts.new) + noteHTML('ok', note)
+    + '<h2>Maintenance requests</h2><div class="sub">Sent by realtors from their portal.</div>'
+    + '<nav class="atabs">' + f('new', 'New (' + counts.new + ')') + f('resolved', 'Resolved (' + counts.resolved + ')') + f('all', 'All') + '</nav>' + items + '</div>';
+  return pageShell(session, 'admin', 0, 0, 0, body);
+}
+
+function renderMaintForm(session, ok, err, form) {
+  form = form || {};
+  const body = '<div class="panel">' + (ok ? noteHTML('ok', 'Request sent. We will take care of it.') : '') + noteHTML('err', err)
+    + '<h2>Request maintenance</h2><div class="sub">Sending as <b>' + esc(session.username) + '</b> &middot; ' + esc(session.office) + '</div>'
+    + '<form method="POST" action="/maintenance">'
+    + '<label for="ma">Address <span class="opt">(optional)</span></label><input id="ma" name="address" maxlength="200" placeholder="e.g. 123 Main Street" value="' + esc(form.address || '') + '">'
+    + '<label for="mm">What needs attention?</label><textarea id="mm" name="message" rows="5" maxlength="1000" required style="resize:vertical" placeholder="Tell us what is wrong with the sign or post">' + esc(form.message || '') + '</textarea>'
+    + '<button class="btn block" type="submit">Send request</button></form></div>';
+  return pageShell(session, 'maintenance', 0, 0, 0, body);
+}
+
+async function adminRoutes(request, env, ctx, url, sess, DB) {
+  const html  = (body, status = 200) => new Response(body, {status, headers: SEC_HEADERS});
+  const redir = loc => new Response('', {status: 302, headers: {Location: loc}});
+  if (!sess) return html(renderLogin(''));
+  const me = await dbUser(DB, sess.u);
+  if (!me || !me.active || me.session_version !== sess.v) return html(renderLogin(''));
+  if (me.must_change) return redir('/set-password');
+  const session = {username: me.username, office: me.office, role: me.role, maint: true};
+  const post = request.method === 'POST';
+  if (post && !sameOrigin(request, url)) return new Response('Forbidden', {status: 403});
+  const path = url.pathname;
+  const newCount = async () => (await DB.prepare("SELECT COUNT(*) AS n FROM maintenance_requests WHERE status = 'new'").bind().first()).n;
+
+  // ── realtor: Request Maintenance ──
+  if (path === '/maintenance') {
+    if (!post) return html(renderMaintForm(session, url.searchParams.get('success') === '1', ''));
+    const f = await request.formData();
+    const address = String(f.get('address') || '').trim().slice(0, 200), message = String(f.get('message') || '').trim().slice(0, 1000);
+    if (!message) return html(renderMaintForm(session, false, 'Please describe what needs attention.', {address}), 400);
+    const recent = (await DB.prepare("SELECT COUNT(*) AS n FROM maintenance_requests WHERE user_id = ?1 AND ts > datetime('now','-1 hour')").bind(me.id).first()).n;
+    if (recent >= 10) return html(renderMaintForm(session, false, 'Too many requests in the last hour. Please try again later.', {address, message}), 429);
+    await DB.prepare('INSERT INTO maintenance_requests (user_id, username, address, message) VALUES (?1, ?2, ?3, ?4)').bind(me.id, me.username, address, message).run();
+    audit(DB, ctx, me, 'maintenance_sent', address);
+    return redir('/maintenance?success=1');
+  }
+
+  // ── admin only from here ──
+  if (me.role !== 'admin') return new Response('Not allowed', {status: 403});
+  const msgKey = url.searchParams.get('m') || '';
+  const note = ADMIN_MSGS[msgKey] || '';
+
+  if (path === '/admin' && !post) {
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
+    const like = '%' + q.replace(/[\\%_]/g, c => '\\' + c) + '%';
+    const res = q
+      ? await DB.prepare("SELECT * FROM users WHERE username LIKE ?1 ESCAPE '\\' OR office LIKE ?1 ESCAPE '\\' OR agent_match LIKE ?1 ESCAPE '\\' ORDER BY username COLLATE NOCASE").bind(like).all()
+      : await DB.prepare('SELECT * FROM users ORDER BY username COLLATE NOCASE').bind().all();
+    const al = await DB.prepare('SELECT user_id, alias FROM agent_aliases ORDER BY alias').bind().all();
+    const aliasMap = new Map();
+    for (const a of (al.results || [])) { if (!aliasMap.has(a.user_id)) aliasMap.set(a.user_id, []); aliasMap.get(a.user_id).push(a.alias); }
+    return html(renderAdminUsers(session, res.results || [], aliasMap, q, await newCount(), note, ''));
+  }
+
+  if (path === '/admin/users/create' && post) {
+    const f = await request.formData();
+    const form = {username: String(f.get('username') || '').trim(), office: String(f.get('office') || '').trim().slice(0, 100),
+      agent_match: String(f.get('agent_match') || '').trim().slice(0, 100), aliases: String(f.get('aliases') || ''), portal_activo: f.get('portal_activo') ? 1 : 0};
+    const fail = async msg => {
+      const res = await DB.prepare('SELECT * FROM users ORDER BY username COLLATE NOCASE').bind().all();
+      return html(renderAdminUsers(session, res.results || [], new Map(), '', await newCount(), '', msg, form), 400);
+    };
+    if (!/^[^\x00-\x1f<>]{2,60}$/.test(form.username)) return fail('The sign-in name must be 2 to 60 characters and cannot contain < or >.');
+    if (await dbUser(DB, form.username)) return fail('A user with that sign-in name already exists.');
+    const pw = tempPassword();
+    await DB.prepare("INSERT INTO users (username, password_hash, must_change, role, agent_match, office, active, portal_activo, session_version) VALUES (?1, ?2, 1, 'realtor', ?3, ?4, 1, ?5, 1)")
+      .bind(form.username, await hashPassword(pw), form.agent_match, form.office, form.portal_activo).run();
+    const nu = await dbUser(DB, form.username);
+    for (const a of parseAliases(form.aliases)) await DB.prepare('INSERT OR IGNORE INTO agent_aliases (user_id, alias) VALUES (?1, ?2)').bind(nu.id, a).run();
+    audit(DB, ctx, me, 'admin_user_created', nu.username);
+    return html(renderTempPassword(session, 'User created', nu.username, pw));
+  }
+
+  const um = path.match(/^\/admin\/users\/(\d+)(?:\/(edit|active|reset))?$/);
+  if (um) {
+    const target = await DB.prepare('SELECT * FROM users WHERE id = ?1').bind(parseInt(um[1], 10)).first();
+    if (!target) return new Response('Not found', {status: 404});
+    const isSelf = target.id === me.id;
+    const aliasesOf = async () => ((await DB.prepare('SELECT alias FROM agent_aliases WHERE user_id = ?1 ORDER BY alias').bind(target.id).all()).results || []).map(x => x.alias);
+    if (!um[2] && !post) return html(renderAdminUserEdit(session, target, await aliasesOf(), isSelf, await newCount(), note, ''));
+    if (um[2] === 'edit' && post) {
+      const f = await request.formData();
+      const office = String(f.get('office') || '').trim().slice(0, 100), am = String(f.get('agent_match') || '').trim().slice(0, 100);
+      await DB.prepare('UPDATE users SET office = ?1, agent_match = ?2, portal_activo = ?3 WHERE id = ?4').bind(office, am, f.get('portal_activo') ? 1 : 0, target.id).run();
+      await DB.prepare('DELETE FROM agent_aliases WHERE user_id = ?1').bind(target.id).run();
+      for (const a of parseAliases(f.get('aliases'))) await DB.prepare('INSERT OR IGNORE INTO agent_aliases (user_id, alias) VALUES (?1, ?2)').bind(target.id, a).run();
+      audit(DB, ctx, me, 'admin_user_edited', target.username);
+      return redir('/admin/users/' + target.id + '?m=edited');
+    }
+    if (um[2] === 'active' && post) {
+      if (isSelf) return html(renderAdminUserEdit(session, target, await aliasesOf(), true, 0, '', 'You cannot deactivate your own account.'), 400);
+      const f = await request.formData();
+      const to = f.get('to') === '1' ? 1 : 0;
+      await DB.prepare('UPDATE users SET active = ?1, session_version = session_version + 1 WHERE id = ?2').bind(to, target.id).run();
+      audit(DB, ctx, me, to ? 'admin_user_reactivated' : 'admin_user_deactivated', target.username);
+      return redir('/admin/users/' + target.id + '?m=' + (to ? 'activated' : 'deactivated'));
+    }
+    if (um[2] === 'reset' && post) {
+      if (isSelf) return html(renderAdminUserEdit(session, target, await aliasesOf(), true, 0, '', 'Use Profile to change your own password.'), 400);
+      const pw = tempPassword();
+      await DB.prepare('UPDATE users SET password_hash = ?1, must_change = 1, session_version = session_version + 1 WHERE id = ?2').bind(await hashPassword(pw), target.id).run();
+      audit(DB, ctx, me, 'admin_password_reset', target.username);
+      return html(renderTempPassword(session, 'Password reset', target.username, pw));
+    }
+    return new Response('Not found', {status: 404});
+  }
+
+  if (path === '/admin/maintenance' && !post) {
+    const s = ['new', 'resolved', 'all'].includes(url.searchParams.get('s')) ? url.searchParams.get('s') : 'new';
+    const res = s === 'all' ? await DB.prepare('SELECT * FROM maintenance_requests ORDER BY ts DESC, id DESC LIMIT 200').bind().all()
+      : await DB.prepare('SELECT * FROM maintenance_requests WHERE status = ?1 ORDER BY ts DESC, id DESC LIMIT 200').bind(s).all();
+    const c = await DB.prepare("SELECT SUM(status = 'new') AS n, SUM(status = 'resolved') AS r FROM maintenance_requests").bind().first();
+    return html(renderMaintInbox(session, res.results || [], s, {new: c.n || 0, resolved: c.r || 0}, note));
+  }
+  const mm = path.match(/^\/admin\/maintenance\/(\d+)\/(resolve|reopen)$/);
+  if (mm && post) {
+    const resolve = mm[2] === 'resolve';
+    await DB.prepare(resolve ? "UPDATE maintenance_requests SET status = 'resolved', resolved_at = datetime('now') WHERE id = ?1" : "UPDATE maintenance_requests SET status = 'new', resolved_at = NULL WHERE id = ?1").bind(parseInt(mm[1], 10)).run();
+    audit(DB, ctx, me, resolve ? 'maintenance_resolved' : 'maintenance_reopened', mm[1]);
+    return redir('/admin/maintenance?s=' + (resolve ? 'new' : 'resolved') + '&m=' + (resolve ? 'resolved' : 'reopened'));
+  }
+  return new Response('Not found', {status: 404});
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url    = new URL(request.url);
@@ -894,6 +1167,12 @@ export default {
         out.push(g.none ? {address, status: 'none', why: g.why || ''} : {address, status: 'ok', lat: g.lat, lng: g.lng});
       }
       return new Response(JSON.stringify(out), {headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
+    }
+
+    // ── ADMIN + MAINTENANCE (D1 only, no Sheet access) ──
+    if (DB && (url.pathname === '/maintenance' || url.pathname === '/admin' || url.pathname.startsWith('/admin/'))) {
+      try { return await adminRoutes(request, env, ctx, url, sess, DB); }
+      catch (err) { console.error('wrs-portal admin error:', err && err.stack ? err.stack : err); return new Response('Something went wrong. Please try again in a moment.', {status: 500}); }
     }
 
     try {
@@ -953,7 +1232,7 @@ export default {
         }
       }
       if (!current) return html(renderLogin(''));
-      const session = { username: current.username, agent_match: current.agent_match, office: current.office, role: DB ? current.role : 'realtor' };
+      const session = { username: current.username, agent_match: current.agent_match, office: current.office, role: DB ? current.role : 'realtor', maint: !!DB };
       const minLen  = DB ? minPassLen(session.role) : 4;
 
       // First login (or after an admin reset): the user must choose a new password before anything else.
