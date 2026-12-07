@@ -11,7 +11,14 @@
 		{
 			"binding": "WRS_CACHE",
 			// Dashboard: Storage & Databases > KV > WRS_CACHE > copy the Namespace ID
-			"id": "REPLACE_WITH_WRS_CACHE_NAMESPACE_ID"
+			"id": "42c940dda15d4b9093d895a0b7805058"
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "wrs-portal-db",
+			"database_id": "34796d04-bf80-4017-b0f8-32a27eba70ce"
 		}
 	]
 	// Secrets are NOT stored here. Set them with `npx wrangler secret put <NAME>`
