@@ -298,7 +298,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 
 
 // src/ui/layout.js
 function topbar(session) {
-  return '<header class="bar"><div class="wrap"><a class="who" href="/" title="Home"><img src="data:image/png;base64,' + LOGO_B64 + '" alt="Estate Signs"><div style="min-width:0"><div class="nm">' + esc(session.username) + '</div><div class="of">' + esc(session.office) + '</div></div></a><nav class="tools"><a class="tool" href="/" title="Home">' + icon("home") + "<span>Home</span></a>" + (session.role === "admin" ? '<a class="tool" href="/admin" title="Admin">' + icon("building") + "<span>Admin</span></a>" : "") + '<a class="tool" href="/profile" title="My profile">' + icon("user") + '<span>Profile</span></a><a class="tool" href="/logout" title="Sign out">' + icon("logout") + "<span>Sign out</span></a></nav></div></header>";
+  return '<header class="bar"><div class="wrap"><a class="who" href="' + (session.role === "admin" ? "/admin" : "/") + '" title="Home"><img src="data:image/png;base64,' + LOGO_B64 + '" alt="Estate Signs"><div style="min-width:0"><div class="nm">' + esc(session.username) + '</div><div class="of">' + esc(session.office) + '</div></div></a><nav class="tools">' + (session.role === "admin" ? '<a class="tool" href="/admin" title="Dashboard">' + icon("building") + "<span>Dashboard</span></a>" : '<a class="tool" href="/" title="Home">' + icon("home") + "<span>Home</span></a>") + '<a class="tool" href="/profile" title="My profile">' + icon("user") + '<span>Profile</span></a><a class="tool" href="/logout" title="Sign out">' + icon("logout") + "<span>Sign out</span></a></nav></div></header>";
 }
 function heroHTML(q, o, h) {
   const n = winnipegNow();
@@ -2009,7 +2009,7 @@ var index_default = {
           audit(DB, ctx, user, "login", "");
         }
         const val = await createSession(user.username, env.SESSION_SECRET, DB ? user.session_version : 0);
-        return new Response("", { status: 302, headers: { Location: "/", "Set-Cookie": sessionCookie(val, SESSION_TTL) } });
+        return new Response("", { status: 302, headers: { Location: DB && user.role === "admin" ? "/admin" : "/", "Set-Cookie": sessionCookie(val, SESSION_TTL) } });
       }
       let current = null;
       if (sessionUser) {
@@ -2043,6 +2043,7 @@ var index_default = {
         return new Response("", { status: 302, headers: { Location: "/set-password" } });
       }
       if (url.pathname === "/set-password") return new Response("", { status: 302, headers: { Location: "/" } });
+      if (DB && session.role === "admin" && ["/", "/queue", "/onsite", "/history", "/request"].includes(url.pathname)) return new Response("", { status: 302, headers: { Location: "/admin" } });
       const agentKey = (session.agent_match || "").trim().toLowerCase();
       let aliasKeys = [];
       if (DB) {

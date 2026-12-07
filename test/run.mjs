@@ -483,6 +483,20 @@ await t('dashboard: KPIs, trend arrows, escaping, 5-minute cache, stale copy on 
   assert.match(await (await call(e, '/admin', {cookie: adm})).text(), /No data yet/);
 });
 
+await t('admin lands on the dashboard: login, and the realtor pages, all go to /admin', async () => {
+  const {e, adm, ali} = await adminSetup();
+  const lg = await call(e, '/login', {method: 'POST', form: {username: 'Portal Admin', password: 'adminpass1234'}});
+  assert.equal(lg.headers.get('Location'), '/admin');
+  const la = await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}});
+  assert.equal(la.headers.get('Location'), '/');
+  for (const p of ['/', '/queue', '/onsite', '/history', '/request']) {
+    const r = await call(e, p, {cookie: adm}); assert.equal(r.status, 302); assert.equal(r.headers.get('Location'), '/admin');
+  }
+  assert.equal((await call(e, '/', {cookie: ali})).status, 200);
+  const prof = await (await call(e, '/profile', {cookie: adm})).text();
+  assert.match(prof, /title="Dashboard"/); assert.ok(!/title="Home"><svg/.test(prof));
+});
+
 await t('sheet fallback mode (no DB): /admin and /maintenance do not exist', async () => {
   const {kv} = setup({users: USERS, rows: ROWS});
   const ck = cookieFrom(await call(envOf(kv), '/login', {method: 'POST', form: {username: 'Alice', password: 'pw1234'}}));

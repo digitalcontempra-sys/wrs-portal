@@ -8,12 +8,13 @@ export function svgSprite() { return ''; } // icons are inlined per use; kept fo
 
 export function topbar(session) {
   return '<header class="bar"><div class="wrap">'
-    + '<a class="who" href="/" title="Home"><img src="data:image/png;base64,' + LOGO_B64 + '" alt="Estate Signs">'
+    + '<a class="who" href="' + (session.role === 'admin' ? '/admin' : '/') + '" title="Home"><img src="data:image/png;base64,' + LOGO_B64 + '" alt="Estate Signs">'
     + '<div style="min-width:0"><div class="nm">' + esc(session.username) + '</div>'
     + '<div class="of">' + esc(session.office) + '</div></div></a>'
     + '<nav class="tools">'
-    + '<a class="tool" href="/" title="Home">' + icon('home') + '<span>Home</span></a>'
-    + (session.role === 'admin' ? '<a class="tool" href="/admin" title="Admin">' + icon('building') + '<span>Admin</span></a>' : '')
+    + (session.role === 'admin'
+      ? '<a class="tool" href="/admin" title="Dashboard">' + icon('building') + '<span>Dashboard</span></a>'
+      : '<a class="tool" href="/" title="Home">' + icon('home') + '<span>Home</span></a>')
     + '<a class="tool" href="/profile" title="My profile">' + icon('user') + '<span>Profile</span></a>'
     + '<a class="tool" href="/logout" title="Sign out">' + icon('logout') + '<span>Sign out</span></a>'
     + '</nav></div></header>';
