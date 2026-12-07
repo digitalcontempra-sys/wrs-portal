@@ -38,7 +38,8 @@ export const ADMIN_MSGS = {
 
 export function adminTabs(on, newCount) {
   return '<nav class="atabs" aria-label="Admin sections">'
-    + '<a href="/admin"' + (on === 'users' ? ' class="on" aria-current="page"' : '') + '>Users</a>'
+    + '<a href="/admin"' + (on === 'dash' ? ' class="on" aria-current="page"' : '') + '>Dashboard</a>'
+    + '<a href="/admin/users"' + (on === 'users' ? ' class="on" aria-current="page"' : '') + '>Users</a>'
     + '<a href="/admin/maintenance"' + (on === 'maint' ? ' class="on" aria-current="page"' : '') + '>Maintenance' + (newCount ? ' (' + newCount + ')' : '') + '</a></nav>';
 }
 export const noteHTML = (kind, text) => text ? '<div class="notice ' + kind + '" role="' + (kind === 'err' ? 'alert' : 'status') + '">' + icon(kind === 'err' ? 'alert' : 'check') + '<span>' + esc(text) + '</span></div>' : '';
@@ -70,13 +71,13 @@ export function renderAdminUsers(session, users, aliasMap, q, newCount, note, er
     + '<div><label for="nl">Other names in the Sheet <span class="opt">(one per line)</span></label><textarea id="nl" name="aliases" rows="2" maxlength="600">' + esc(form.aliases || '') + '</textarea></div></div>'
     + '<label class="chk"><input type="checkbox" name="portal_activo" value="1"' + (form.portal_activo ? ' checked' : '') + '> Portal enabled for this realtor</label>'
     + '<button class="btn" type="submit">Create user and show temporary password</button></form></details>'
-    + '<form class="searchrow" method="GET" action="/admin"><input type="search" name="q" placeholder="Search name, office or Sheet name" value="' + esc(q) + '" aria-label="Search users"><button class="btn dark" type="submit">Search</button></form>'
+    + '<form class="searchrow" method="GET" action="/admin/users"><input type="search" name="q" placeholder="Search name, office or Sheet name" value="' + esc(q) + '" aria-label="Search users"><button class="btn dark" type="submit">Search</button></form>'
     + '<div class="tblwrap"><table class="tbl"><thead><tr><th>Name</th><th>Office</th><th>Sheet name</th><th>Status</th><th>Last access</th><th>Logins</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
   return pageShell(session, 'admin', 0, 0, 0, body);
 }
 
 export function renderAdminUserEdit(session, u, aliases, isSelf, newCount, note, err) {
-  const body = '<div class="panel wide"><p style="margin-bottom:14px"><a href="/admin" style="color:var(--quiet)">&larr; All users</a></p>' + noteHTML('ok', note) + noteHTML('err', err)
+  const body = '<div class="panel wide"><p style="margin-bottom:14px"><a href="/admin/users" style="color:var(--quiet)">&larr; All users</a></p>' + noteHTML('ok', note) + noteHTML('err', err)
     + '<h2>' + esc(u.username) + (u.role === 'admin' ? ' <span class="chip blue">Admin</span>' : '') + '</h2>'
     + '<div class="sub">' + userStatusChip(u) + ' &middot; created ' + fmtStamp(u.created_at) + ' &middot; last access ' + fmtStamp(u.last_login_at) + ' &middot; ' + (u.login_count || 0) + ' sign-ins</div>'
     + '<form method="POST" action="/admin/users/' + u.id + '/edit"><div class="grid2">'
@@ -99,7 +100,7 @@ export function renderTempPassword(session, title, username, pw, newCount) {
     + '<div class="sub">Temporary password for <b>' + esc(username) + '</b>. It is shown only once; copy it now and send it to them yourself.</div>'
     + '<div class="pw">' + esc(pw) + '</div>'
     + '<p class="muted" style="margin-bottom:18px">They will be asked to choose their own password the first time they sign in.</p>'
-    + '<a class="btn block dark" href="/admin">Back to users</a></div>';
+    + '<a class="btn block dark" href="/admin/users">Back to users</a></div>';
   return pageShell(session, 'admin', 0, 0, 0, body);
 }
 

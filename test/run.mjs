@@ -34,6 +34,7 @@ function setup({users, rows, sheetError = false}) {
     if (sheetError) return json({error: {message: 'SECRET INTERNAL DETAIL'}});
     if (url.includes(':append')) { calls.appends.push(JSON.parse(opts.body).values[0]); return json({ok: true}); }
     if (opts.method === 'PUT') { calls.puts.push(JSON.parse(opts.body).values[0]); return json({ok: true}); }
+    if (url.includes('values:batchGet')) { calls.dash = (calls.dash || 0) + 1; if (globalThis.__dashFail) return json({error: {message: 'boom'}}); return json({valueRanges: [{values: globalThis.__dash || []}, {values: globalThis.__snap || []}]}); }
     if (url.includes('/values/USERS')) return json({values: [['username', 'password', 'agent_match', 'office'], ...users]});
     if (url.includes('/values/Infinity')) return json({values: [HDR, ...rows]});
     return json({});
@@ -386,9 +387,9 @@ await t('admin: realtor and anonymous cannot reach /admin; admin sees the user l
   assert.match(await (await call(e, '/admin')).text(), /Sign in/);
   assert.equal((await call(e, '/admin', {cookie: ali})).status, 403);
   assert.equal((await call(e, '/admin/users/1/reset', {method: 'POST', cookie: ali})).status, 403);
-  const r = await call(e, '/admin', {cookie: adm}); assert.equal(r.status, 200);
+  const r = await call(e, '/admin/users', {cookie: adm}); assert.equal(r.status, 200);
   const b = await r.text(); assert.match(b, /Alice/); assert.match(b, /Portal Admin/);
-  const s = await (await call(e, '/admin?q=winni', {cookie: adm})).text(); assert.match(s, /Alice/); assert.ok(!s.includes('<a href="/admin/users/1"><b>Portal Admin'));
+  const s = await (await call(e, '/admin/users?q=winni', {cookie: adm})).text(); assert.match(s, /Alice/); assert.ok(!s.includes('<a href="/admin/users/1"><b>Portal Admin'));
 });
 
 await t('admin: create user shows temp password once, forces change, aliases saved, duplicate and bad names rejected', async () => {
@@ -413,7 +414,7 @@ await t('admin: edit, deactivate, reactivate, reset (old sessions die, must_chan
   assert.equal(ed.status, 302);
   assert.equal(DB._d.prepare('select count(*) n from agent_aliases where user_id=2').get().n, 2);
   const page = await (await call(e, '/admin/users/2', {cookie: adm})).text(); assert.ok(!page.includes('<script>x</script>')); assert.match(page, /&lt;script&gt;/);
-  assert.match(await (await call(e, '/admin', {cookie: adm})).text(), /Portal on/);
+  assert.match(await (await call(e, '/admin/users', {cookie: adm})).text(), /Portal on/);
   assert.equal((await call(e, '/admin/users/2/active', {method: 'POST', cookie: adm, form: {to: '0'}})).status, 302);
   assert.ok(!(await (await call(e, '/', {cookie: ali})).text()).includes('id="clkT"'));
   assert.equal((await call(e, '/login', {method: 'POST', form: {username: 'Alice', password: 'longpass1'}})).status, 200);
@@ -451,6 +452,35 @@ await t('maintenance: realtor sends, admin sees it in the inbox and resolves it;
   assert.match(await (await call(e, '/admin/maintenance?s=resolved', {cookie: adm})).text(), /Resolved/);
   for (let i = 0; i < 12; i++) await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {message: 'm' + i}});
   assert.equal(DB._d.prepare('select count(*) n from maintenance_requests').get().n, 10);
+});
+
+const DASH = [['kind','key','value','extra1','extra2','extra3','extra4'],
+  ['meta','generated_at','2026-12-07T11:57:19'],['kpi','onsite_total','3161'],['kpi','queue_total','131'],['kpi','queue_oldest_days','544'],['kpi','queue_gt30','90'],
+  ['kpi','pending_removes','80'],['kpi','pending_removes_gt30','60'],['kpi','requests_7d','210'],['kpi','requests_30d','900'],['kpi','requests_prev_30d','1000'],
+  ['kpi','agents_with_onsite','1161'],['kpi','onsite_gt90','2350'],['kpi','onsite_gt365','1302'],['kpi','onsite_median_days','400'],['kpi','onsite_oldest_days','780'],
+  ['bucket','0-30 days','300'],['bucket','Over 1 year','1302'],['weekly','12/7/2026','50'],['weekly','2026-11-30','120'],
+  ['service30','For Sale','500'],['onsite_service','For Rent','57'],
+  ['top_agent','1','<b>Evil</b> Agent','40','Main','700'],['top_office','1','Big Office','200','30','500'],['queue_item','1','1 Old St','Bob Jones','Remove','544','Main']];
+const SNAP = [['date','onsite','queue'],['2026-12-05','3100','140'],['2026-12-06','3150','133'],['2026-12-07','3161','131']];
+await t('dashboard: KPIs, trend arrows, escaping, 5-minute cache, stale copy on error, empty state', async () => {
+  globalThis.__dash = DASH; globalThis.__snap = SNAP; globalThis.__dashFail = false;
+  const {e, adm, ali, kv} = await adminSetup();
+  assert.equal((await call(e, '/admin', {cookie: ali})).status, 403);
+  const b = await (await call(e, '/admin', {cookie: adm})).text();
+  assert.match(b, /Signs on site/); assert.match(b, />3,161</); assert.match(b, />131</); assert.match(b, /oldest 544 days/);
+  assert.match(b, /&#9650; \+11 since 12-06/); assert.match(b, /&#9660; &minus;2 since 12-06/);
+  assert.match(b, /&#9660; &minus;100 vs previous 30 days/);
+  assert.match(b, /Dec 7/); assert.match(b, />1 of 1161|of 1,161 realtors/);
+  assert.ok(!b.includes('<b>Evil</b>')); assert.match(b, /&lt;b&gt;Evil/);
+  assert.ok(!/class="pulse"/.test(b));
+  await call(e, '/maintenance', {method: 'POST', cookie: ali, form: {message: 'leaning'}});
+  assert.match(await (await call(e, '/admin', {cookie: adm})).text(), /class="pulse"/);
+  const key = [...kv._m.keys()].find(k => k === 'dash_v1'); assert.ok(key);
+  const old = JSON.parse(kv._m.get('dash_v1')); old.ts -= 1000; kv._m.set('dash_v1', JSON.stringify(old));
+  globalThis.__dashFail = true;
+  const st = await call(e, '/admin', {cookie: adm}); assert.equal(st.status, 200); assert.match(await st.text(), />3,161</);
+  kv._m.delete('dash_v1'); globalThis.__dash = []; globalThis.__dashFail = false;
+  assert.match(await (await call(e, '/admin', {cookie: adm})).text(), /No data yet/);
 });
 
 await t('sheet fallback mode (no DB): /admin and /maintenance do not exist', async () => {

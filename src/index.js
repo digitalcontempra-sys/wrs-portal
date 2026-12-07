@@ -79,7 +79,7 @@ export default {
       if (!privateKeyB64) throw new Error('GOOGLE_PRIVATE_KEY not set');
 
       // ── GET DATA (cache first) ──
-      let sheet = await getSheetCache(KV);
+      let sheet = /** @type {any} */ (await getSheetCache(KV));
       if (!(sheet && (DB || (sheet.userRows && sheet.userRows.length)))) {
         const token = await getGoogleToken(privateKeyB64);
         const [mainRows, userRows] = await Promise.all([
