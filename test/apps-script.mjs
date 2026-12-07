@@ -50,4 +50,10 @@ t('apps script: never writes to Infinity List; trigger is installed once, every 
   assert.equal(JSON.stringify(s.tabs.get('Infinity List').data), before);
   s.install(); s.install(); assert.equal(s.triggers.length, 1); assert.equal(s.triggers[0].n, 10);
 });
+t('apps script: only wrsRefreshDashboard and wrsInstallTrigger are global (cannot clash with the form code); missing tab gives a clear error', () => {
+  const s = runScript(rows);
+  const mine = Object.keys(s.ctx).filter(k => !['SpreadsheetApp', 'Utilities', 'LockService', 'ScriptApp', 'console', 'Date', 'Math', 'Intl', 'JSON', 'Map', 'Set', 'Array', 'Object', 'String', 'Number', 'RegExp', 'Error', 'isNaN'].includes(k));
+  assert.deepEqual(mine.sort(), ['wrsInstallTrigger', 'wrsRefreshDashboard']);
+  assert.throws(() => runScript(rows, {missingTabs: ['DASHBOARD']}).run(), /Missing tab "DASHBOARD"/);
+});
 console.log(`\n${passed} apps script tests passed`);

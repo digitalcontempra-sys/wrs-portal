@@ -88,8 +88,13 @@ function analyze_(rows, today) {
     gt90: onAges.filter(function (a) { return a > 90; }).length, gt365: onAges.filter(function (a) { return a > 365; }).length, pend: pendRemove.length}};
 }
 
+function tab_(ss, name) {
+  const sh = ss.getSheetByName(name); // never create tabs here: a new tab would become the active one and the form writes to the active tab
+  if (!sh) throw new Error('Missing tab "' + name + '". Create an empty tab with that exact name and run again.');
+  return sh;
+}
 function writeTab_(ss, name, values) {
-  let sh = ss.getSheetByName(name); if (!sh) sh = ss.insertSheet(name);
+  const sh = tab_(ss, name);
   sh.clearContents();
   if (values.length) sh.getRange(1, 1, values.length, values[0].length).setValues(values);
   return sh;
@@ -119,7 +124,7 @@ function runRefresh_() {
   const dash = writeTab_(ss, DASH_TAB, res.table);
   dash.setFrozenRows(1);
   // SNAPSHOTS: one row per day (the run overwrites today's row), for trends
-  let snap = ss.getSheetByName(SNAP_TAB); if (!snap) snap = ss.insertSheet(SNAP_TAB);
+  const snap = tab_(ss, SNAP_TAB);
   const head = ['date', 'onsite', 'queue', 'requests_7d', 'requests_30d', 'agents_onsite', 'onsite_gt90', 'onsite_gt365', 'pending_removes'];
   const k = res.kpi, line = [isoDay_(today), k.onsite, k.queue, k.r7, k.r30, k.agents, k.gt90, k.gt365, k.pend];
   const last = snap.getLastRow();
@@ -131,7 +136,7 @@ function runRefresh_() {
   return {rows: rows.length, active: act.length - 1, onsite: k.onsite, queue: k.queue};
 }
 
-// Run this one from the editor (or from the trigger). It never touches 'Infinity List'.
+// Entry point (run from the editor or by the trigger). It never touches 'Infinity List'.
 function refreshDashboard() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return;
@@ -139,6 +144,6 @@ function refreshDashboard() {
 }
 // Run once to refresh every 10 minutes.
 function installTrigger() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'refreshDashboard') ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('refreshDashboard').timeBased().everyMinutes(10).create();
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'wrsRefreshDashboard') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('wrsRefreshDashboard').timeBased().everyMinutes(10).create();
 }
