@@ -6,7 +6,7 @@ import { PLACES, RIVERS, SURROUND } from '../shared/surround.js';
 // Colour carries the size: the darker the blue, the more signs. The count is printed in each area, and the list beside
 // the map has every number too, so nothing depends on colour alone. The municipalities are context only: one grey tone
 // and one label, "Outside the city", with the total.
-const LNG0 = -97.52, LNG1 = -96.77, LAT0 = 49.64, LAT1 = 50.13;
+const LNG0 = -97.52, LNG1 = -96.77, LAT0 = 49.68, LAT1 = 50.10;
 const COS = Math.cos(49.9 * Math.PI / 180), SCALE = 1300;                 // svg units per degree of latitude
 const W = Math.round((LNG1 - LNG0) * COS * SCALE), H = Math.round((LAT1 - LAT0) * SCALE);
 const px = (lng, lat) => [(lng - LNG0) * COS * SCALE, (LAT1 - lat) * SCALE];

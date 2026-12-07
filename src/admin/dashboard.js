@@ -161,7 +161,7 @@ a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),
 @keyframes pl{0%{box-shadow:0 0 0 0 rgba(201,138,11,.6)}70%{box-shadow:0 0 0 11px rgba(201,138,11,0)}100%{box-shadow:0 0 0 0 rgba(201,138,11,0)}}
 @media(prefers-reduced-motion:reduce){.pulse{animation:none}}
 .body{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;grid-template-areas:"hero" "rail" "main"}
-.hero{grid-area:hero;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:stretch}
+.hero{grid-area:hero;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
 .stack{display:flex;flex-direction:column;gap:18px;min-width:0}.stack>.card{flex:1}
 @media(max-width:1499px){.hero{grid-template-columns:minmax(0,1fr)}.stack{flex-direction:row}.stack>.card{min-width:0;flex:1 1 0}}
 @media(max-width:900px){.stack{flex-direction:column}}
@@ -303,8 +303,8 @@ export function renderDashboard(session, cache, stats, nowMs) {
 
   const hero = '<div class="hero">' + mapCard
     + '<div class="stack">'
-    + '<section class="card"><h3>Requests per week</h3><p class="sub">New orders entered in the Sheet. The lighter column is the week in progress.</p>' + columnChart(weeks, 'requests', {h: 182}) + '</section>'
-    + '<section class="card"><h3>Requests by service</h3><p class="sub">Last 30 days, share of all requests.</p>' + columnChart(d.service30.map(x => ({label: x.label, n: x.n, color: svcColor(x.label), sub: share(x.n, k.requests_30d) + '%'})), 'requests', {live: false, color: true, sub: true, h: 182, aria: 'by service, last 30 days'}) + '</section>' + '</div></div>';
+    + '<section class="card"><h3>Requests per week</h3><p class="sub">New orders entered in the Sheet. The lighter column is the week in progress.</p>' + columnChart(weeks, 'requests', {h: 148}) + '</section>'
+    + '<section class="card"><h3>Requests by service</h3><p class="sub">Last 30 days, share of all requests.</p>' + columnChart(d.service30.map(x => ({label: x.label, n: x.n, color: svcColor(x.label), sub: share(x.n, k.requests_30d) + '%'})), 'requests', {live: false, color: true, sub: true, h: 148, aria: 'by service, last 30 days'}) + '</section>' + '</div></div>';
 
   const main = '<div class="main-col">'
     + '<div class="g eq"><section class="card c6"><h3>How long signs have been on site</h3><p class="sub">Median ' + fmt(k.onsite_median_days) + ' days, oldest ' + fmt(k.onsite_oldest_days) + ' days. Darker means older.</p>'
