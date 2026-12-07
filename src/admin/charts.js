@@ -29,7 +29,7 @@ function niceMax(v) {
 const mix = (hex, t) => '#' + [1, 3, 5].map(k => Math.round(parseInt(hex.slice(k, k + 2), 16) * (1 - t) + 255 * t).toString(16).padStart(2, '0')).join('');
 export function columnChart(items, unit, opt = {}) {
   const live0 = opt.live !== false, sub = !!opt.sub;
-  const W = 640, L = 38, R = 10, T = sub ? 46 : 30, B = sub ? 44 : 30, H = 240 + B, n = items.length;
+  const W = 640, L = 38, R = 10, T = sub ? 38 : 18, B = sub ? 44 : 30, H = (opt.h || 240) + B, n = items.length;
   if (!n) return '<p class="muted">Nothing to show.</p>';
   const top = niceMax(Math.max(...items.map(i => i.n))), slot = (W - L - R) / n, bw = Math.min(34, slot * 0.62), y = v => T + (1 - v / top) * (H - T - B);
   const grid = [0, 1, 2, 3, 4].map(k => { const v = top * k / 4, yy = y(v); return '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + f1(yy) + '" y2="' + f1(yy) + '" stroke="#E6E6EA" stroke-width="1"' + (k ? ' stroke-dasharray="3 4"' : '') + '/><text x="' + (L - 8) + '" y="' + f1(yy + 4) + '" text-anchor="end" class="ax">' + fmt(v) + '</text>'; }).join('');

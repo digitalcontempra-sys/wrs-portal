@@ -4,7 +4,7 @@ import { CACHE_TTL, SHEET_ID } from '../config.js';
 import { getGoogleToken } from '../shared/sheets.js';
 import { esc } from '../shared/security.js';
 import { icon } from '../ui/icons.js';
-import { AGE_RAMP, COLORS, columnChart, donut, fmt, sparkline, split, svcColor } from './charts.js';
+import { AGE_RAMP, columnChart, donut, fmt, split, svcColor } from './charts.js';
 import { adminShell } from './shell.js';
 import { noteHTML } from './views.js';
 
@@ -128,21 +128,23 @@ const DASH_CSS = `
 .card .sub{margin:3px 0 16px;font-size:13px;font-weight:400;color:var(--quiet)}
 .kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px;align-items:stretch}
 @media(max-width:1649px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
-.k .nu small{font-size:15px;font-weight:600;color:#6b7280;letter-spacing:0}.k .ft.one{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.k .nu small{font-size:24px;font-weight:600;color:#6b7280;letter-spacing:0}.k .ft.one{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .k{display:flex;flex-direction:column;padding:20px 22px;color:inherit}
 .k .top{display:flex;justify-content:space-between;align-items:center}
-.k .lb{font-size:13px;font-weight:500;color:var(--quiet)}
+.k .lb{font-size:16px;font-weight:600;color:#48484a;letter-spacing:-.005em}
 .k .bub{width:34px;height:34px;border-radius:12px;display:grid;place-items:center}
 .k .bub svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.k .row{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;margin-top:8px}
-.k .nu{font-size:36px;font-weight:700;letter-spacing:-.03em;line-height:1.1}
-.k .ft{font-size:13px;color:#3a3a3c;margin-top:4px}
+.k .row{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;margin-top:10px}
+.k .nu{font-size:56px;font-weight:700;letter-spacing:-.035em;line-height:1.05}
+.k .ft{font-size:19px;font-weight:500;color:#2c2c2e;margin-top:6px;line-height:1.25}.k .ft.one{font-size:15px;font-weight:400}
+.k .ck b{display:block;font-size:28px;font-weight:700;color:#1d1d1f;margin-top:4px}.k .ck span{display:block;font-size:22px}
 .dl-w{min-height:20px}
-.k .kf{margin-top:auto;padding-top:12px;font-size:13px;font-weight:600;color:var(--blue-ink);display:flex;justify-content:space-between;align-items:center}
+.k .kf{margin-top:auto;padding-top:12px;font-size:14px;font-weight:600;color:var(--blue-ink);display:flex;justify-content:space-between;align-items:center}
 .k .kf.q{color:var(--quiet);font-weight:500}
+.k.kc .nu{font-size:68px}.k.kc .nu small{font-size:28px}.k.kc .kf{margin-top:0;padding-top:12px;font-size:14px;color:#48484a;font-weight:600}
 a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),0 0 28px rgba(74,120,230,.45)}
 .spark{width:104px;height:36px;flex:none}
-.dl{font-size:12.5px;font-weight:600;color:var(--quiet);display:block;margin-top:3px}
+.dl{font-size:14px;font-weight:600;color:var(--quiet);display:block;margin-top:3px}
 .dl.up{color:var(--green-ink)}.dl.dn{color:var(--red-ink)}
 .pbar{height:8px;border-radius:999px;background:#ECECF0;margin-top:10px;overflow:hidden}.pbar i{display:block;height:100%;background:var(--blue);border-radius:999px}
 .mt{border-color:rgba(239,159,39,.9);box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 2px #EF9F27,0 0 30px rgba(239,159,39,.45)}
@@ -225,7 +227,7 @@ export function renderDashboard(session, cache, stats, nowMs) {
   if (!d) {
     return adminShell(session, 'dash', '<div class="panel wide"><h2>Dashboard</h2><div class="empty" style="box-shadow:none;padding:30px 0"><h3>No data yet</h3><p>The Sheet has not written the DASHBOARD tab yet. In the Sheet\'s Apps Script, run <b>wrsRefreshDashboard</b> once, then reload this page.</p></div></div>', newCount);
   }
-  const k = d.kpi, prev = cache.snap && cache.snap.prev, ser = cache.snap && cache.snap.series, age = minutesOld(d.meta.generated_at, nowMs);
+  const k = d.kpi, prev = cache.snap && cache.snap.prev, age = minutesOld(d.meta.generated_at, nowMs);
   const since = prev ? 'since ' + prev.date.slice(5) : '';
   const share = (a, b) => b ? Math.round(a / b * 100) : 0;
   const weeks = d.weekly.map(w => ({label: dayLabel(w.day), n: w.n}));
@@ -243,18 +245,18 @@ export function renderDashboard(session, cache, stats, nowMs) {
 
   // Today in Winnipeg: rendered here, then kept ticking in the browser with the same function.
   const cp = clockParts(nowMs);
-  const clock = '<section class="card k" aria-label="Today in Winnipeg">' + kpiTop('Today in Winnipeg', 'calendar', '#E6EDFF', '#1E40AF')
+  const clock = '<section class="card k kc" aria-label="Today in Winnipeg">' + kpiTop('Today in Winnipeg', 'calendar', '#E6EDFF', '#1E40AF')
     + '<div class="row"><div class="nu"><span id="ck-t">' + esc(cp.time) + '</span> <small id="ck-p">' + esc(cp.ampm) + '</small></div></div>'
-    + '<div class="ft"><b id="ck-w">' + esc(cp.weekday) + '</b>, <span id="ck-d">' + esc(cp.date) + '</span></div>'
+    + '<div class="ft ck"><b id="ck-w">' + esc(cp.weekday) + '</b><span id="ck-d">' + esc(cp.date) + '</span></div>'
     + '<div class="kf q"><span id="ck-k">Week ' + cp.week + ' &middot; ' + cp.left + ' days left in ' + cp.year + '</span></div>'
     + '<script>(function(){var cp=' + clockParts.toString() + ';function s(i,v){var e=document.getElementById(i);if(e)e.textContent=v}function tick(){var c=cp(Date.now());s("ck-t",c.time);s("ck-p",c.ampm);s("ck-w",c.weekday);s("ck-d",c.date);s("ck-k","Week "+c.week+" \u00b7 "+c.left+" days left in "+c.year)}setInterval(tick,15000);document.addEventListener("visibilitychange",tick)})();</script></section>';
 
   const linkCard = (href, label, ic, bg, fg, n, spark, ft, dl, cta) => '<a class="card k" href="' + href + '" target="_blank" rel="noopener" aria-label="' + esc(label) + ': ' + fmt(n) + '. Opens the list in a new tab">' + kpiTop(label, ic, bg, fg)
     + '<div class="row"><div class="nu">' + fmt(n) + '</div>' + spark + '</div><div class="ft">' + ft + '</div><div class="dl-w">' + dl + '</div><div class="kf"><span>' + cta + '</span>&rsaquo;</div></a>';
-  const onsite = linkCard('/admin/signs', 'Signs on site', 'pin', '#E6EDFF', '#1E40AF', k.onsite_total, sparkline(ser && ser.onsite, COLORS.blue), fmt(k.agents_with_onsite) + ' realtors', delta(k.onsite_total, prev && prev.onsite, since), 'View all signs on site');
-  const queue = linkCard('/admin/signs?view=queue', 'In queue', 'clock', '#E8F5DC', '#2F6B12', k.queue_total, sparkline(ser && ser.queue, COLORS.green), k.queue_total ? 'oldest ' + fmt(k.queue_oldest_days) + ' days' : 'queue is empty', delta(k.queue_total, prev && prev.queue, since, true), 'View all requests in queue');
+  const onsite = linkCard('/admin/signs', 'Signs on site', 'pin', '#E6EDFF', '#1E40AF', k.onsite_total, '', fmt(k.agents_with_onsite) + ' realtors', delta(k.onsite_total, prev && prev.onsite, since), 'View all signs on site');
+  const queue = linkCard('/admin/signs?view=queue', 'In queue', 'clock', '#E8F5DC', '#2F6B12', k.queue_total, '', k.queue_total ? 'oldest ' + fmt(k.queue_oldest_days) + ' days' : 'queue is empty', delta(k.queue_total, prev && prev.queue, since, true), 'View all requests in queue');
   const reqs = '<section class="card k" aria-label="Requests">' + kpiTop('Requests, last 30 days', 'calendar', '#FFF1CC', '#854D0E')
-    + '<div class="row"><div class="nu">' + fmt(k.requests_30d) + '</div>' + sparkline(weeks.slice(0, -1).map(w => w.n), COLORS.amber) + '</div><div class="ft">' + fmt(k.requests_7d) + ' in the last 7 days</div><div class="dl-w">' + delta(k.requests_30d, k.requests_prev_30d, 'vs previous 30 days') + '</div><div class="kf q">Weekly detail below</div></section>';
+    + '<div class="row"><div class="nu">' + fmt(k.requests_30d) + '</div></div><div class="ft">' + fmt(k.requests_7d) + ' in the last 7 days</div><div class="dl-w">' + delta(k.requests_30d, k.requests_prev_30d, 'vs previous 30 days') + '</div><div class="kf q">Weekly detail below</div></section>';
   const pct = share(stats.portalUsers, k.agents_with_onsite);
   const portal = '<section class="card k" aria-label="Portal access">' + kpiTop('Portal access', 'user', '#ECECF0', '#3a3a3c')
     + '<div class="row"><div class="nu">' + fmt(stats.portalUsers) + '</div></div><div class="ft">of ' + fmt(k.agents_with_onsite) + ' realtors with signs on site (' + pct + '%)</div><div class="pbar" role="img" aria-label="' + pct + ' percent"><i style="width:' + Math.max(pct, 1) + '%"></i></div>'
@@ -298,8 +300,8 @@ export function renderDashboard(session, cache, stats, nowMs) {
 
   const hero = '<div class="hero">' + mapCard
     + '<div class="stack">'
-    + '<section class="card"><h3>Requests per week</h3><p class="sub">New orders entered in the Sheet. The lighter column is the week in progress.</p>' + columnChart(weeks, 'requests') + '</section>'
-    + '<section class="card"><h3>Requests by service</h3><p class="sub">Last 30 days, share of all requests.</p>' + columnChart(d.service30.map(x => ({label: x.label, n: x.n, color: svcColor(x.label), sub: share(x.n, k.requests_30d) + '%'})), 'requests', {live: false, color: true, sub: true, aria: 'by service, last 30 days'}) + '</section>' + '</div></div>';
+    + '<section class="card"><h3>Requests per week</h3><p class="sub">New orders entered in the Sheet. The lighter column is the week in progress.</p>' + columnChart(weeks, 'requests', {h: 182}) + '</section>'
+    + '<section class="card"><h3>Requests by service</h3><p class="sub">Last 30 days, share of all requests.</p>' + columnChart(d.service30.map(x => ({label: x.label, n: x.n, color: svcColor(x.label), sub: share(x.n, k.requests_30d) + '%'})), 'requests', {live: false, color: true, sub: true, h: 182, aria: 'by service, last 30 days'}) + '</section>' + '</div></div>';
 
   const main = '<div class="main-col">'
     + '<div class="g eq"><section class="card c6"><h3>How long signs have been on site</h3><p class="sub">Median ' + fmt(k.onsite_median_days) + ' days, oldest ' + fmt(k.onsite_oldest_days) + ' days. Darker means older.</p>'
@@ -311,7 +313,7 @@ export function renderDashboard(session, cache, stats, nowMs) {
     + tbl(['Office', 'On site', 'Realtors', 'Oldest'], d.topOffices.slice(0, 10).map(o => '<tr><td>' + esc(o.name) + '</td><td><b>' + fmt(o.n) + '</b>' + bar(o.n, maxO) + '</td><td>' + fmt(o.agents) + '</td><td>' + fmt(o.oldest) + ' d</td></tr>')) + '</section></div></div>';
 
   const body = '<div class="dash">' + noteHTML('ok', stats.note) + stale
-    + '<div class="dh"><div><h2>Dashboard</h2><div class="sub">Updated ' + esc(ago(age)) + '. Signs shown are installed and not yet removed, as recorded in the Sheet.</div></div>'
+    + '<div class="dh"><div><h2>Dashboard Estate Signs</h2><div class="sub">Updated ' + esc(ago(age)) + '. Signs shown are installed and not yet removed, as recorded in the Sheet.</div></div>'
     + '<form class="finder" method="GET" action="/admin/users"><input type="search" name="q" placeholder="Find a realtor, office or Sheet name" aria-label="Find a realtor"><button class="cta solid" type="submit">Search</button></form></div>'
     + '<div class="kpis">' + clock + onsite + queue + reqs + portal + maint + '</div>'
     + '<div class="body">' + hero + main + attn + '</div></div><style>' + DASH_CSS + '</style>';
