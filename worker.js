@@ -210,10 +210,42 @@ async function geoToken(secret, username, list) {
   return toB64url(new Uint8Array(sig));
 }
 
-// Session = signed cookie holding only the username and an expiry.
+// ── PASSWORDS (stored as PBKDF2 hashes in D1) ───────────────
+const HASH_ITER = 20000;
+const b64e = u8 => btoa(String.fromCharCode(...u8));
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function pbkdf2(pw, salt, iter) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter}, key, 256));
+}
+async function hashPassword(pw) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return 'pbkdf2$sha256$' + HASH_ITER + '$' + b64e(salt) + '$' + b64e(await pbkdf2(pw, salt, HASH_ITER));
+}
+async function verifyPassword(pw, stored) {
+  const p = String(stored || '').split('$');
+  if (p.length !== 5 || p[0] !== 'pbkdf2') return false;
+  const iter = parseInt(p[2], 10);
+  if (!(iter >= 1000 && iter <= 100000)) return false;
+  try { return safeEqual(b64e(await pbkdf2(pw, b64d(p[3]), iter)), p[4]); } catch (e) { return false; }
+}
+const minPassLen = role => role === 'admin' ? 12 : 8;
+
+// ── D1 (users database). When the DB binding is missing the portal falls back to the USERS sheet. ──
+async function dbUser(DB, username) {
+  return await DB.prepare('SELECT * FROM users WHERE username = ?1').bind(String(username)).first();
+}
+function audit(DB, ctx, user, action, detail) {
+  try {
+    ctx.waitUntil(DB.prepare('INSERT INTO audit_log (user_id, username, action, detail) VALUES (?1, ?2, ?3, ?4)')
+      .bind(user ? user.id : null, user ? user.username : '', action, String(detail || '').slice(0, 300)).run().catch(() => {}));
+  } catch (e) {}
+}
+
+// Session = signed cookie holding only the username, the session version and an expiry.
 // Office and agent_match are always re-read from the USERS sheet, never from the cookie.
-async function createSession(username, secret) {
-  const payload = toB64url(enc.encode(JSON.stringify({u: username, exp: Math.floor(Date.now() / 1000) + SESSION_TTL})));
+async function createSession(username, secret, ver) {
+  const payload = toB64url(enc.encode(JSON.stringify({u: username, v: ver || 0, exp: Math.floor(Date.now() / 1000) + SESSION_TTL})));
   const sig = await crypto.subtle.sign('HMAC', await hmacKey(secret), enc.encode(payload));
   return payload + '.' + toB64url(new Uint8Array(sig));
 }
@@ -228,7 +260,7 @@ async function readSession(cookieHeader, secret) {
     if (!ok) return null;
     const data = JSON.parse(new TextDecoder().decode(fromB64url(payload)));
     if (!data.u || !data.exp || data.exp < Date.now() / 1000) return null;
-    return String(data.u);
+    return {u: String(data.u), v: data.v || 0};
   } catch (e) {
     return null;
   }
@@ -551,6 +583,22 @@ function renderLogin(error) {
     + '</form></div></div></body></html>';
 }
 
+function renderSetPassword(session, error, minLen) {
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<title>Where Realtors Shop Portal</title><style>' + BASE_CSS + '</style></head><body>'
+    + '<div class="login"><div class="panel">'
+    + '<img src="data:image/png;base64,' + LOGO_B64 + '" alt="Estate Signs">'
+    + '<h1>Choose your password</h1>'
+    + '<div class="sub">Welcome, <b>' + esc(session.username) + '</b>. Set a new password to continue.</div>'
+    + (error ? '<div class="notice err" role="alert">' + icon('alert') + '<span>' + esc(error) + '</span></div>' : '')
+    + '<form method="POST" action="/set-password">'
+    + '<label for="np">New password <span class="opt">(at least ' + minLen + ' characters)</span></label><input id="np" type="password" name="new_password" autocomplete="new-password" required minlength="' + minLen + '" />'
+    + '<label for="cf">Confirm new password</label><input id="cf" type="password" name="confirm_password" autocomplete="new-password" required />'
+    + '<label for="em">Email <span class="opt">(optional, only so we can reach you)</span></label><input id="em" type="email" name="email" autocomplete="email" maxlength="100" />'
+    + '<button class="btn block" type="submit">Save and continue</button>'
+    + '</form><p style="margin-top:14px;font-size:13px"><a href="/logout" style="color:var(--quiet)">Sign out</a></p></div></div></body></html>';
+}
+
 // Shared by Active and History: toolbar + grid of order cards (rendered in the browser).
 function ordersBody(rows, kind) {
   return '<div class="toolbar">'
@@ -801,7 +849,9 @@ export default {
     if (!env.SESSION_SECRET || String(env.SESSION_SECRET).length < 16) {
       return new Response('Server not configured: set the SESSION_SECRET secret (16+ random characters).', {status:500});
     }
-    const sessionUser = await readSession(request.headers.get('Cookie'), env.SESSION_SECRET);
+    const sess = await readSession(request.headers.get('Cookie'), env.SESSION_SECRET);
+    const sessionUser = sess ? sess.u : null;
+    const DB = env.DB || null;
 
     if (url.pathname === '/logout') {
       return new Response('', {status:302, headers:{Location:'/', 'Set-Cookie': sessionCookie('', 0)}});
@@ -853,19 +903,19 @@ export default {
       // ── GET DATA (cache first) ──
       let mainRows, userRows;
       const cached = await getCachedData(KV);
-      if (cached) {
+      if (cached && (DB || (cached.userRows && cached.userRows.length))) {
         mainRows = cached.mainRows;
         userRows = cached.userRows;
       } else {
         const token = await getGoogleToken(privateKeyB64);
         [mainRows, userRows] = await Promise.all([
           getSheetData(token, 'Infinity List'),
-          getSheetData(token, 'USERS'),
+          DB ? Promise.resolve([]) : getSheetData(token, 'USERS'),
         ]);
         ctx.waitUntil(setCachedData(KV, mainRows, userRows));
       }
 
-      const users   = parseRows(userRows);
+      const users   = DB ? [] : parseRows(userRows);
       const allData = parseRows(mainRows);
 
       // ── LOGIN ──
@@ -875,21 +925,71 @@ export default {
         const body     = await request.formData();
         const username = (body.get('username')||'').trim();
         const password = (body.get('password')||'').trim();
-        const user     = users.find(u => u.username && u.password && safeEqual(u.username.toLowerCase(), username.toLowerCase()) && safeEqual(u.password, password));
+        let user = null;
+        if (DB) {
+          const u = await dbUser(DB, username);
+          if (u && u.active && await verifyPassword(password, u.password_hash)) user = u;
+          else audit(DB, ctx, u, 'login_fail', username.slice(0, 60));
+        } else {
+          user = users.find(u => u.username && u.password && safeEqual(u.username.toLowerCase(), username.toLowerCase()) && safeEqual(u.password, password));
+        }
         if (!user) { await recordFailure(KV, rlKey); return html(renderLogin('Incorrect name or password.')); }
         await clearFailures(KV, rlKey);
-        const val = await createSession(user.username, env.SESSION_SECRET);
+        if (DB) {
+          ctx.waitUntil(DB.prepare("UPDATE users SET last_login_at = datetime('now'), login_count = login_count + 1 WHERE id = ?1").bind(user.id).run().catch(() => {}));
+          audit(DB, ctx, user, 'login', '');
+        }
+        const val = await createSession(user.username, env.SESSION_SECRET, DB ? user.session_version : 0);
         return new Response('', {status:302, headers:{Location:'/', 'Set-Cookie': sessionCookie(val, SESSION_TTL)}});
       }
 
-      const current = sessionUser && users.find(u => u.username && u.username.toLowerCase() === sessionUser.toLowerCase());
+      let current = null;
+      if (sessionUser) {
+        if (DB) {
+          const u = await dbUser(DB, sessionUser);
+          if (u && u.active && u.session_version === sess.v) current = u;
+        } else {
+          current = users.find(u => u.username && u.username.toLowerCase() === sessionUser.toLowerCase());
+        }
+      }
       if (!current) return html(renderLogin(''));
-      const session = { username: current.username, agent_match: current.agent_match, office: current.office };
+      const session = { username: current.username, agent_match: current.agent_match, office: current.office, role: DB ? current.role : 'realtor' };
+      const minLen  = DB ? minPassLen(session.role) : 4;
+
+      // First login (or after an admin reset): the user must choose a new password before anything else.
+      if (DB && current.must_change) {
+        if (url.pathname === '/set-password' && request.method === 'POST') {
+          const body = await request.formData();
+          const np = (body.get('new_password') || '').trim(), cf = (body.get('confirm_password') || '').trim();
+          const email = (body.get('email') || '').trim().slice(0, 100);
+          let err = '';
+          if (np !== cf) err = 'The two passwords do not match.';
+          else if (np.length < minLen) err = 'Use at least ' + minLen + ' characters.';
+          else if (await verifyPassword(np, current.password_hash)) err = 'Choose a different password than the temporary one.';
+          else if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) err = 'That email address does not look right.';
+          if (err) return html(renderSetPassword(session, err, minLen));
+          const ver = current.session_version + 1;
+          await DB.prepare('UPDATE users SET password_hash = ?1, must_change = 0, email = ?2, session_version = ?3 WHERE id = ?4')
+            .bind(await hashPassword(np), email, ver, current.id).run();
+          audit(DB, ctx, current, 'password_set', 'first login');
+          return new Response('', {status: 302, headers: {Location: '/', 'Set-Cookie': sessionCookie(await createSession(current.username, env.SESSION_SECRET, ver), SESSION_TTL)}});
+        }
+        if (url.pathname === '/set-password') return html(renderSetPassword(session, '', minLen));
+        return new Response('', {status: 302, headers: {Location: '/set-password'}});
+      }
+      if (url.pathname === '/set-password') return new Response('', {status: 302, headers: {Location: '/'}});
 
       // ── AGENT DATA ──
       const agentKey    = (session.agent_match||'').trim().toLowerCase();
-      const myData      = agentKey ? allData.filter(r => (r.agent||'').toLowerCase().includes(agentKey) && !isIgnored(r)) : [];
-      const removeIdx   = agentKey ? buildRemoveIndex(allData.filter(r => (r.agent||'').toLowerCase().includes(agentKey))) : new Map();
+      let aliasKeys = [];
+      if (DB) {
+        const ar = await DB.prepare('SELECT alias FROM agent_aliases WHERE user_id = ?1').bind(current.id).all();
+        aliasKeys = (ar.results || []).map(x => String(x.alias || '').trim().toLowerCase()).filter(Boolean);
+      }
+      const agentKeys   = [agentKey, ...aliasKeys].filter(Boolean);
+      const isMine      = r => { const a = (r.agent||'').toLowerCase(); return agentKeys.some(k => a.includes(k)); };
+      const myData      = agentKeys.length ? allData.filter(r => isMine(r) && !isIgnored(r)) : [];
+      const removeIdx   = agentKeys.length ? buildRemoveIndex(allData.filter(isMine)) : new Map();
       const withStatus  = myData.map(r => {
         const driverDate = (r['driver date'] || '').trim();
         const hasD = /\d/.test(driverDate);
@@ -920,6 +1020,7 @@ export default {
         const token = await getGoogleToken(privateKeyB64);
         await appendRow(token, [today(),'','','',safeCell(address),service,safeCell(session.username),safeCell(session.office),safeCell(instructions),'','','','Portal']);
         await KV.delete('sheet_data'); // invalidate cache
+        if (DB) audit(DB, ctx, current, 'request_sent', service + ' | ' + address);
         return new Response('', {status:302, headers:{Location:'/request?success=1'}});
       }
 
@@ -930,6 +1031,23 @@ export default {
         const newPass     = (body.get('new_password')||'').trim();
         const confirmPass = (body.get('confirm_password')||'').trim();
         const newOffice   = (body.get('office')||'').trim().slice(0, 100);
+        if (DB) {
+          let err = '', newHash = null;
+          if (newPass) {
+            if (!(await verifyPassword(currentPass, current.password_hash))) err = 'current';
+            else if (newPass !== confirmPass) err = 'match';
+            else if (newPass.length < minLen) err = 'short';
+            else newHash = await hashPassword(newPass);
+          }
+          if (err) return new Response('', {status:302, headers:{Location:'/profile?error='+err}});
+          const ver = newHash ? current.session_version + 1 : current.session_version;
+          await DB.prepare('UPDATE users SET office = ?1, password_hash = ?2, session_version = ?3 WHERE id = ?4')
+            .bind(newOffice || current.office, newHash || current.password_hash, ver, current.id).run();
+          audit(DB, ctx, current, newHash ? 'password_changed' : 'profile_updated', '');
+          const hdrs = {Location:'/profile?success=1'};
+          if (newHash) hdrs['Set-Cookie'] = sessionCookie(await createSession(current.username, env.SESSION_SECRET, ver), SESSION_TTL);
+          return new Response('', {status:302, headers: hdrs});
+        }
         const idx         = users.findIndex(u => u.username.toLowerCase()===session.username.toLowerCase());
         if (idx === -1) return new Response('', {status:302, headers:{Location:'/profile?error=user'}});
         const cu = users[idx];
@@ -983,7 +1101,7 @@ export default {
       if (url.pathname === '/profile') {
         const ok      = url.searchParams.get('success')==='1';
         const errCode = url.searchParams.get('error')||'';
-        const errMsgs = {current:'Current password is incorrect.',match:'New passwords do not match.',short:'Password must be at least 4 characters.'};
+        const errMsgs = {current:'Current password is incorrect.',match:'New passwords do not match.',short:'That password is too short (at least '+minLen+' characters).'};
         const succ = ok ? '<div class="notice ok" role="status">'+icon('check')+'<span>Profile saved.</span></div>' : '';
         const err  = errMsgs[errCode] ? '<div class="notice err" role="alert">'+icon('alert')+'<span>'+esc(errMsgs[errCode])+'</span></div>' : '';
         const body = '<div class="panel">'+succ+err
