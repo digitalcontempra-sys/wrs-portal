@@ -494,6 +494,22 @@ await t('dashboard: KPIs, trend arrows, escaping, 5-minute cache, stale copy on 
   assert.match(await (await call(e, '/admin', {cookie: adm})).text(), /No data yet/);
 });
 
+await t('dashboard layout: map and charts share the top row; service card shows age by service; Needs attention sits in the rail below it', async () => {
+  globalThis.__snap = SNAP; globalThis.__dashFail = false;
+  const {e, adm, kv} = await adminSetup();
+  globalThis.__dash = DASH.concat([['onsite_age_service', 'For Sale', '10', '20', '30', '40', '50'], ['onsite_age_service', 'For Rent', '1', '0', '0', '0', '3'], ['onsite_service_med', 'For Sale', '300'], ['onsite_service_med', 'For Rent', '500']]); kv._m.delete('dash_v1');
+  const b = await (await call(e, '/admin', {cookie: adm})).text();
+  const pos = k => b.indexOf(k);
+  assert.ok(pos('class="hero"') > 0 && pos('class="hero"') < pos('Requests per week') && pos('Requests per week') < pos('Requests by service'));
+  assert.ok(pos('class="hero"') < pos('Signs on site by area') && pos('Signs on site by area') < pos('Requests per week'));
+  assert.ok(pos('Requests by service') < pos('How long signs have been on site'));
+  assert.match(b, /class="g eq"/); assert.match(b, /How old, by service/); assert.match(b, /150 signs, median 300 days/); assert.match(b, /4 signs, median 500 days/);
+  assert.match(b, /<span style="flex:50">33%<\/span>/); assert.match(b, /aria-label="For Rent by age: 0-30 days 25%/);
+  assert.ok(pos('Signs on site by area') < pos('id="at1"'));
+  globalThis.__dash = DASH; kv._m.delete('dash_v1');
+  const old = await (await call(e, '/admin', {cookie: adm})).text(); assert.ok(!/How old, by service/.test(old)); assert.match(old, /Signs on site by service/);
+});
+
 await t('dashboard map: set-up hint without GEO data; with data it draws the 12 areas with counts, percentages, progress and unplaced notes', async () => {
   globalThis.__snap = SNAP; globalThis.__dashFail = false;
   const {e, adm, kv} = await adminSetup();
