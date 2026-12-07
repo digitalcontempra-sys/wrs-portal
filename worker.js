@@ -403,7 +403,7 @@ function heroHTML(q, o, h) {
 }
 function navHTML(page, q, o, h, maint) {
   const t = (href, key, label, ic, count) => '<a href="' + href + '"' + (page === key ? ' class="on" aria-current="page"' : "") + ">" + icon(ic) + label + (count === null ? "" : '<span class="ct">' + count + "</span>") + "</a>";
-  return '<div class="navrow"><nav class="seg" aria-label="Sections">' + t("/", "active", "Active", "layers", q + o) + t("/queue", "queue", "In Queue", "clock", q) + t("/onsite", "onsite", "On Site", "map", o) + t("/history", "history", "History", "calendar", h) + '</nav><div class="acts"><a class="btn" href="/request">' + icon("plus") + "Service request</a>" + (maint ? '<a class="btn ghost" href="/maintenance">' + icon("wrench") + "Request Maintenance</a>" : "") + "</div></div>";
+  return '<div class="navrow"><nav class="seg" aria-label="Sections">' + t("/", "active", "Active", "layers", o) + t("/queue", "queue", "In Queue", "clock", q) + t("/onsite", "onsite", "On Site", "map", o) + t("/history", "history", "History", "calendar", h) + '</nav><div class="acts"><a class="btn" href="/request">' + icon("plus") + "Service request</a>" + (maint ? '<a class="btn ghost" href="/maintenance">' + icon("wrench") + "Request Maintenance</a>" : "") + "</div></div>";
 }
 function clockScript() {
   return '<script>(function(){var T=document.getElementById("clkT");if(!T)return;var W=document.getElementById("clkW"),D=document.getElementById("clkD"),Z=document.getElementById("clkZ");function f(o){return new Intl.DateTimeFormat("en-US",Object.assign({timeZone:"America/Winnipeg"},o)).format(new Date());}function set(el,v){if(el&&el.textContent!==v)el.textContent=v;}function tick(){set(T,f({hour:"numeric",minute:"2-digit",hour12:true}));set(W,f({weekday:"long"}));set(D,f({month:"short",day:"numeric",year:"numeric"}));var m=f({timeZoneName:"short"}).match(/[A-Z]{2,5}$/);if(m)set(Z,m[0]);}tick();setInterval(tick,1000);})();<\/script>';
@@ -2182,14 +2182,52 @@ function parseDay(s) {
   const m = String(s || "").match(/([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})\D+(\d{4})/);
   return m && MONTHS[m[1].toLowerCase()] !== void 0 ? Date.UTC(+m[3], MONTHS[m[1].toLowerCase()], +m[2]) : NaN;
 }
+function addrParts(a) {
+  let t = String(a || "").toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[.,#*]/g, " ").replace(/\s+/g, " ").trim();
+  t = t.replace(/^(unit|apt|suite)\s+/, "");
+  let unit = "", m = t.match(/^(\w{1,4})\s*-\s*(\d+[a-z]?)\s+(.*)$/);
+  if (m) {
+    unit = m[1];
+    t = m[2] + " " + m[3];
+  } else if (m = t.match(/^(\d+[a-z]?)\s+(?:unit|apt|suite)\s+(\w+)\s+(.*)$/)) {
+    unit = m[2];
+    t = m[1] + " " + m[3];
+  }
+  t = t.replace(/^[a-z]\s+(?=\d)/, "").replace(/(\d+)\s*\/\s*\d+/, "$1");
+  const w = t.split(" "), n = w.findIndex((x) => /^\d+[a-z]?$/.test(x));
+  if (n === -1 || !w[n + 1]) return { num: "", unit, street: t };
+  let street = w[n + 1];
+  if (/^(st|ste|saint)$/.test(street) && w[n + 2]) street += " " + w[n + 2];
+  return { num: w[n], unit, street };
+}
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  let prev = [];
+  for (let j = 0; j <= b.length; j++) prev.push(j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+function sameStreet(a, b) {
+  if (a === b) return true;
+  const m = Math.min(a.length, b.length);
+  if (m < 5) return false;
+  return a.startsWith(b) || b.startsWith(a) || editDistance(a, b) <= 1 || m >= 7 && editDistance(a, b) <= 2;
+}
+function sameSpot(p, x) {
+  return p.num === x.num && sameStreet(p.street, x.street) && (!p.unit || !x.unit || p.unit === x.unit);
+}
 function buildRemoveIndex(rows) {
   const idx = /* @__PURE__ */ new Map();
   for (const r of rows) {
     if ((r.service || "").trim().toLowerCase() !== "remove" || isIgnored(r)) continue;
     if (!hasDate(r["driver date"])) continue;
-    const k = addrKey(r.address);
+    const p = addrParts(r.address), k = p.num || "~" + addrKey(r.address);
     if (!idx.has(k)) idx.set(k, []);
-    idx.get(k).push({ agent: agentNorm(r.agent), t: parseDay(r.date) });
+    idx.get(k).push({ agent: agentNorm(r.agent), t: parseDay(r.date), num: p.num, unit: p.unit, street: p.street, key: k });
   }
   return idx;
 }
@@ -2199,8 +2237,9 @@ function getStatus(row, removeIdx) {
   const isFSR = svc === "for sale" || svc === "for rent";
   if (!hasDate(colC)) return "queue";
   if (isFSR) {
-    const agent = agentNorm(row.agent), t = parseDay(row.date);
-    const closed = (removeIdx.get(addrKey(row.address)) || []).some((x) => sameAgent(x.agent, agent) && !(x.t < t));
+    const agent = agentNorm(row.agent), t = parseDay(row.date), p = addrParts(row.address);
+    const k = p.num || "~" + addrKey(row.address);
+    const closed = (removeIdx.get(k) || []).some((x) => sameAgent(x.agent, agent) && !(x.t < t) && (p.num ? sameSpot(p, x) : true));
     return closed ? "completed" : "onsite";
   }
   return "completed";
@@ -2256,7 +2295,7 @@ function empty(searching){
   if(searching)return '<div class="empty">'+ic("search")+'<h3>No orders match</h3><p>Try a different address or clear the filters.</p><button class="btn dark" type="button" id="clr">Clear filters</button></div>';
   if(KIND==="queue")return '<div class="empty">'+ic("clock")+'<h3>Nothing in the queue</h3><p>New requests wait here until they are installed.</p><a class="btn" href="/request">'+ic("plus")+'Service request</a></div>';
   if(KIND==="history")return '<div class="empty">'+ic("calendar")+'<h3>No completed orders yet</h3><p>Finished orders will appear here.</p></div>';
-  return '<div class="empty">'+ic("sign")+'<h3>No active signs</h3><p>Request a service and it will show up here.</p><a class="btn" href="/request">'+ic("plus")+'Service request</a></div>';
+  return '<div class="empty">'+ic("sign")+'<h3>No signs on site</h3><p>Signs show up here once they are installed. New requests wait in In Queue.</p><a class="btn" href="/request">'+ic("plus")+'Service request</a></div>';
 }
 function render(){
   var q=document.getElementById("fSearch").value.toLowerCase().trim();
@@ -2629,7 +2668,7 @@ var index_default = {
         return new Response("", { status: 302, headers: { Location: "/profile?success=1" } });
       }
       if (url.pathname === "/") {
-        return html(pageShell(session, "active", ...counts, ordersBody(activeRows, "active")));
+        return html(pageShell(session, "active", ...counts, ordersBody(onsiteRows, "active")));
       }
       if (url.pathname === "/queue") {
         return html(pageShell(session, "queue", ...counts, ordersBody(activeRows.filter((r) => r._status === "queue"), "queue")));

@@ -283,7 +283,7 @@ export default {
 
       // ── PAGES ──
       if (url.pathname === '/') {
-        return html(pageShell(session,'active',...counts,ordersBody(activeRows,'active')));
+        return html(pageShell(session,'active',...counts,ordersBody(onsiteRows,'active')));
       }
       if (url.pathname === '/queue') {
         return html(pageShell(session,'queue',...counts,ordersBody(activeRows.filter(r => r._status === 'queue'),'queue')));
