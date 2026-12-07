@@ -34,7 +34,7 @@ $('f').onchange=async e=>{const t=await e.target.files[0].text();const all=parse
  if(h[0]!=='username'||h[1]!=='password'){$('out').innerHTML='<p class="bad">El archivo no parece la pestaña USERS (la primera fila debe empezar con username, password).</p>';return}
  rows=all.slice(1).filter(r=>(r[0]||'').trim());$('go').disabled=!rows.length;
  $('out').innerHTML='<p>Usuarios encontrados: <b>'+rows.length+'</b>. Ninguna clave se muestra en pantalla.</p>'};
-$('go').onclick=async()=>{$('go').disabled=true;const it=+$('it').value||20000;const sql=['-- Generado por migrar-usuarios.html. Contiene claves cifradas (hash), no claves reales.','BEGIN TRANSACTION;'];
+$('go').onclick=async()=>{$('go').disabled=true;const it=+$('it').value||20000;const sql=[];
  const seen=new Set();let skipped=[];
  for(const r of rows){const u=(r[0]||'').trim(),p=(r[1]||'').trim();
   if(!u||seen.has(u.toLowerCase())){skipped.push(u||'(vacio)');continue}
@@ -42,7 +42,6 @@ $('go').onclick=async()=>{$('go').disabled=true;const it=+$('it').value||20000;c
   seen.add(u.toLowerCase());
   const ph=await hash(p,it),am=(r[2]||'').trim(),of=(r[3]||'').trim(),pa=(r[4]||'').trim()?1:0;
   sql.push('INSERT INTO users (username,password_hash,must_change,role,agent_match,office,portal_activo) VALUES ('+[q(u),q(ph),1,q('realtor'),q(am),q(of),pa].join(',')+') ON CONFLICT(username) DO NOTHING;')}
- sql.push('COMMIT;');
  const blob=new Blob([sql.join('\n')+'\n'],{type:'text/plain'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='usuarios.sql';a.click();
  $('out').innerHTML='<p class="ok">Listo: <b>'+seen.size+'</b> usuarios en <code>usuarios.sql</code>.</p>'+(skipped.length?'<p class="bad">Omitidos: '+skipped.map(s=>s.replace(/</g,'&lt;')).join(', ')+'</p>':'')+'<p>Todos quedan con <code>must_change=1</code>: cada uno cambia su clave al primer ingreso.</p>';$('go').disabled=false};
 </script></body></html>
