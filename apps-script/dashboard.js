@@ -1,5 +1,5 @@
 // ── Dashboard refresh. Reads 'Infinity List' and writes ONLY the tabs ACTIVE, DASHBOARD and SNAPSHOTS. ──
-const SRC_TAB = 'Infinity List', ACTIVE_TAB = 'ACTIVE', DASH_TAB = 'DASHBOARD', SNAP_TAB = 'SNAPSHOTS', SIGNS_TAB = 'SIGNS', GEO_TAB = 'GEO';
+const SRC_TAB = 'Infinity List', ACTIVE_TAB = 'ACTIVE', DASH_TAB = 'DASHBOARD', SNAP_TAB = 'SNAPSHOTS', SIGNS_TAB = 'SIGNS', REMOVALS_TAB = 'REMOVALS', GEO_TAB = 'GEO';
 const GEO_DAILY_CALLS = 1000, GEO_BUDGET_MS = 100000, GEO_HEAD = ['key', 'address', 'lat', 'lng', 'locality', 'status', 'calls', 'when'];
 const clockMs = function () { return Date.now(); }; // replaced in tests
 const TZ = 'America/Winnipeg', RECENT_DAYS = 90, DAY_MS = 86400000;
@@ -109,7 +109,15 @@ function analyze_(rows, today) {
     const d = age[i] === null ? '' : age[i];
     signs.push([status[i], d, rows[i].date, rows[i].address, rows[i].service, rows[i].agent, rows[i].office, signLine(status[i], d, rows[i].date, rows[i].address, rows[i].service, rows[i].agent, rows[i].office)]);
   });
-  return {status: status, age: age, table: T, signs: signs, onsiteAddrs: onsite.map(function (i) { return rows[i].address; }), kpi: {onsite: onsite.length, queue: queue.length, r7: r7, r30: r30, agents: agents.size,
+  // REMOVALS: Removes that closed no install. Columns A-F are for people; column G is the cache the portal reads
+  // (G1 = count, G2.. = "<key><TAB><JSON line>"). Do not edit column G.
+  const orph = orphanRemovals(rows, status, true);
+  const removals = [['date', 'realtor', 'address', 'office', 'driver date', 'closest sign', JSON.stringify({total: orph.length})]];
+  orph.forEach(function (o) {
+    const r = rows[o.i];
+    removals.push([r.date, r.agent, r.address, r.office, r['driver date'], o.note, o.key + '\t' + JSON.stringify([r.date, r.address, r.agent, r.office, o.note])]);
+  });
+  return {status: status, age: age, table: T, signs: signs, removals: removals, onsiteAddrs: onsite.map(function (i) { return rows[i].address; }), kpi: {onsite: onsite.length, queue: queue.length, r7: r7, r30: r30, agents: agents.size,
     gt90: onAges.filter(function (a) { return a > 90; }).length, gt365: onAges.filter(function (a) { return a > 365; }).length, pend: pendRemove.length}};
 }
 
@@ -213,6 +221,17 @@ function writeSigns_(ss, values) {
   return values.length - 1;
 }
 
+// REMOVALS is optional, like SIGNS.
+function writeRemovals_(ss, values) {
+  const sh = ss.getSheetByName(REMOVALS_TAB);
+  if (!sh) return -1;
+  sh.clearContents();
+  sh.getRange(1, 1, values.length, 7).setNumberFormat('@');
+  sh.getRange(1, 1, values.length, values[0].length).setValues(values);
+  sh.setFrozenRows(1);
+  return values.length - 1;
+}
+
 function runRefresh_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const src = ss.getSheetByName(SRC_TAB);
@@ -243,6 +262,7 @@ function runRefresh_() {
   });
   writeTab_(ss, ACTIVE_TAB, act);
   const nSigns = writeSigns_(ss, res.signs);
+  const nRem = writeRemovals_(ss, res.removals);
   const dash = writeTab_(ss, DASH_TAB, res.table);
   dash.setFrozenRows(1);
   // SNAPSHOTS: one row per day (the run overwrites today's row), for trends
@@ -255,7 +275,7 @@ function runRefresh_() {
   const lastDay = last > 1 ? String(snap.getRange(last, 1).getDisplayValue()) : '';
   const row = lastDay === line[0] ? last : Math.max(last, 1) + 1;
   snap.getRange(row, 1, 1, line.length).setValues([line]);
-  return {rows: rows.length, active: act.length - 1, signs: nSigns, onsite: k.onsite, queue: k.queue, map: geo ? {located: geo.located, unplaced: geo.unplaced, pending: geo.pending, stop: geo.stop} : null};
+  return {rows: rows.length, active: act.length - 1, signs: nSigns, removals: nRem, onsite: k.onsite, queue: k.queue, map: geo ? {located: geo.located, unplaced: geo.unplaced, pending: geo.pending, stop: geo.stop} : null};
 }
 
 // Entry point (run from the editor or by the trigger). It never touches 'Infinity List'.

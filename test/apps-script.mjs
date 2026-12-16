@@ -153,4 +153,30 @@ t('apps script: a Remove closes the install even when the address is typed diffe
   assert.equal(k.onsite_total, 2); // 3-393 Wellington (other unit) and 9 Other St are still up
 });
 
+t('apps script: REMOVALS lists Removes that closed nothing, with the closest sign; the tab is optional', () => {
+  const data = [HDR,
+    R('Jan 5, 2026', 'JAN 6-RP', '10 Oak St', 'For Sale', 'Ann Lee', 'Remax'),
+    R('Feb 1, 2026', 'FEB 2-RP', '10 Oak Street', 'Remove', 'Ann Lee', 'Remax'),            // closes it
+    R('Oct 1, 2026', 'OCT 2-RP', '12 Oak St', 'Remove', 'Ann Lee', 'Remax'),               // nothing at 12
+    R('Jan 9, 2026', 'JAN 10-RP', '20 Elm St', 'For Sale', 'Bob Roe', 'RLP'),
+    R('Mar 1, 2026', 'MAR 2-RP', '20 Elm St', 'Remove', 'Rob Lee', 'RLP'),                 // other realtor
+    R('Jan 9, 2026', 'JAN 10-RP', '30 Pine St', 'For Rent', 'Cy Doe', 'RLP'),
+    R('Mar 5, 2026', 'MAR 6-RP', '30 Maple Rd', 'Remove', 'Cy Doe', 'RLP'),                // other street
+    R('Dec 1, 2026', 'DEC 2-RP', '40 Fir St', 'For Sale', 'Dee Fox', 'Remax'),
+    R('Nov 1, 2026', 'NOV 2-RP', '40 Fir St', 'Remove', 'Dee Fox', 'Remax'),               // before the install
+    R('Nov 5, 2026', '', '50 Late St', 'Remove', 'Dee Fox', 'Remax'),                      // still in the queue: not a removal yet
+    R('Nov 6, 2026', 'HOLD', '60 Hold St', 'Remove', 'Dee Fox', 'Remax'),
+  ];
+  const s = runScript(data); const out = s.run(); const T = s.tabs.get('REMOVALS').data;
+  assert.deepEqual(T[0].slice(0, 6), ['date', 'realtor', 'address', 'office', 'driver date', 'closest sign']); assert.equal(JSON.parse(T[0][6]).total, 3); assert.equal(out.removals, 3);   // 12 Oak St has no similar sign: nothing to fix, so it is not listed
+  assert.deepEqual(T.slice(1).map(r => r[2]), ['40 Fir St', '30 Maple Rd', '20 Elm St']);   // newest Remove first
+  const note = a => T.find(r => r[2] === a)[5];
+  assert.match(note('20 Elm St'), /^Same address, different realtor: 20 Elm St · For Sale · Jan 9, 2026 · Bob Roe$/);
+  assert.match(note('30 Maple Rd'), /^Same number, different street: 30 Pine St/);
+  assert.match(note('40 Fir St'), /^Remove is dated before the install/);
+  const line = T[2][6]; assert.match(line, /^[0-9a-f]{16}\t\["Mar 5, 2026","30 Maple Rd","Cy Doe","RLP","Same number, different street: 30 Pine St[^"]*"\]$/);
+  assert.equal(new Set(T.slice(1).map(r => r[6].split('\t')[0])).size, 3);                   // distinct keys
+  const s2 = runScript(data, {missingTabs: ['REMOVALS']}); assert.equal(s2.run().removals, -1);
+});
+
 console.log(`\n${passed} apps script tests passed`);
