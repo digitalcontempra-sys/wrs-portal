@@ -2,7 +2,7 @@ import { pickFiles, saveFiles } from '../shared/files.js';
 import { ADMIN_MSGS, parseAliases, renderAdminUserEdit, renderAdminUsers, renderMaintForm, renderMaintInbox, renderTempPassword, sameOrigin, tempPassword } from './views.js';
 import { loadDashboard, renderDashboard } from './dashboard.js';
 import { loadSigns, parseSignsQuery, querySigns, renderSigns, signsCsv } from './signs.js';
-import { countRemovals, loadRemovals, parseRemovalsQuery, queryRemovals, renderRemovals } from './removals.js';
+import { countRemovals, loadRemovals, parseRemovalsQuery, queryRemovals, removalsToCheck, renderRemovals } from './removals.js';
 import { audit, dbUser, hashPassword } from '../shared/auth.js';
 import { SEC_HEADERS } from '../shared/security.js';
 import { renderLogin } from '../ui/layout.js';
@@ -58,15 +58,16 @@ export async function adminRoutes(request, env, ctx, url, sess, DB) {
       const all = querySigns(text, {...query, perPage: 0});
       return new Response(signsCsv(all.items), {headers: {'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="signs-' + query.view + '.csv"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
     }
-    return html(renderSigns(session, text, query, text ? querySigns(text, query) : {total: 0, items: []}, await newCount()));
+    return html(renderSigns(session, text, query, text ? querySigns(text, query) : {total: 0, items: []}, await newCount(), await removalsToCheck(env, DB)));
   }
 
   if (path === '/admin/removals' && !post) {
-    const text = await loadRemovals(env);
+    const [text, signsText] = await Promise.all([loadRemovals(env), loadSigns(env)]);
+    let signCounts = null; try { signCounts = JSON.parse(signsText.slice(0, signsText.indexOf('\n'))).counts; } catch (e) { /* no SIGNS tab yet */ }
     let reviewed = new Set(), setup = false;
     try { reviewed = new Set(((await DB.prepare('SELECT key FROM removal_reviews').bind().all()).results || []).map(r => r.key)); } catch (e) { setup = true; }
     const query = parseRemovalsQuery(url);
-    return html(renderRemovals(session, text, text ? countRemovals(text, reviewed) : null, query, text && !setup ? queryRemovals(text, reviewed, query) : {total: 0, items: []}, await newCount(), setup));
+    return html(renderRemovals(session, text, text ? countRemovals(text, reviewed) : null, query, text && !setup ? queryRemovals(text, reviewed, query) : {total: 0, items: []}, await newCount(), setup, signCounts));
   }
   if ((path === '/admin/removals/review' || path === '/admin/removals/undo') && post) {
     const f = await request.formData(), key = String(f.get('key') || '');

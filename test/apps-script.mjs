@@ -168,14 +168,13 @@ t('apps script: REMOVALS lists Removes that closed nothing, with the closest sig
     R('Nov 6, 2026', 'HOLD', '60 Hold St', 'Remove', 'Dee Fox', 'Remax'),
   ];
   const s = runScript(data); const out = s.run(); const T = s.tabs.get('REMOVALS').data;
-  assert.deepEqual(T[0].slice(0, 6), ['date', 'realtor', 'address', 'office', 'driver date', 'closest sign']); assert.equal(JSON.parse(T[0][6]).total, 3); assert.equal(out.removals, 3);   // 12 Oak St has no similar sign: nothing to fix, so it is not listed
-  assert.deepEqual(T.slice(1).map(r => r[2]), ['40 Fir St', '30 Maple Rd', '20 Elm St']);   // newest Remove first
+  assert.deepEqual(T[0].slice(0, 6), ['date', 'realtor', 'address', 'office', 'driver date', 'closest sign']); assert.equal(JSON.parse(T[0][6]).total, 2); assert.equal(out.removals, 2);   // 12 Oak St has nothing similar and 30 Maple Rd only shares the number with 30 Pine St: not listed
+  assert.deepEqual(T.slice(1).map(r => r[2]), ['40 Fir St', '20 Elm St']);   // newest Remove first
   const note = a => T.find(r => r[2] === a)[5];
   assert.match(note('20 Elm St'), /^Same address, different realtor: 20 Elm St · For Sale · Jan 9, 2026 · Bob Roe$/);
-  assert.match(note('30 Maple Rd'), /^Same number, different street: 30 Pine St/);
   assert.match(note('40 Fir St'), /^Remove is dated before the install/);
-  const line = T[2][6]; assert.match(line, /^[0-9a-f]{16}\t\["Mar 5, 2026","30 Maple Rd","Cy Doe","RLP","Same number, different street: 30 Pine St[^"]*"\]$/);
-  assert.equal(new Set(T.slice(1).map(r => r[6].split('\t')[0])).size, 3);                   // distinct keys
+  const line = T[2][6]; assert.match(line, /^[0-9a-f]{16}	\["Mar 1, 2026","20 Elm St","Rob Lee","RLP","Same address, different realtor: 20 Elm St[^"]*"\]$/);
+  assert.equal(new Set(T.slice(1).map(r => r[6].split('	')[0])).size, 2);                   // distinct keys
   const s2 = runScript(data, {missingTabs: ['REMOVALS']}); assert.equal(s2.run().removals, -1);
 });
 
