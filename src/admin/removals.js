@@ -69,6 +69,17 @@ export async function removalsToCheck(env, DB) {
   } catch (e) { return null; }
 }
 
+// For the dashboard card: how many are left to check and the newest few. null when the list is not available.
+export async function removalsSummary(env, DB, n = 4) {
+  try {
+    const text = await loadRemovals(env);
+    if (!text) return null;
+    const reviewed = new Set(((await DB.prepare('SELECT key FROM removal_reviews').bind().all()).results || []).map(r => r.key));
+    const r = queryRemovals(text, reviewed, {show: 'todo', page: 1});
+    return {todo: r.total, items: r.items.slice(0, n).map(i => ({address: i.address, agent: i.agent, days: null, text: i.date}))};
+  } catch (e) { return null; }
+}
+
 export function parseRemovalsQuery(url) {
   const sp = url.searchParams;
   return {show: sp.get('show') === 'done' ? 'done' : 'todo', q: (sp.get('q') || '').trim().slice(0, 80), page: Math.max(1, Math.min(1000, parseInt(sp.get('p'), 10) || 1))};

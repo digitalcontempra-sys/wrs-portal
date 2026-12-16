@@ -656,6 +656,11 @@ await t('removals to check: list, Reviewed hides for everyone, undo, search, esc
   const un = await call(e, '/admin/removals/undo', {method: 'POST', cookie: adm, form: {key: REM_KEYS[1]}}); assert.equal(un.status, 302);
   assert.match(await (await call(e, '/admin/removals', {cookie: adm})).text(), /Removals to check <b>2<\/b>/);
   assert.equal((await call(e, '/admin/removals/review', {method: 'POST', cookie: adm, form: {key: REM_KEYS[2]}, origin: 'https://evil.example'})).status, 403);
+  // the dashboard's Needs attention card gets a fourth tab with the newest few and the same count
+  globalThis.__snap = SNAP; globalThis.__dashFail = false; globalThis.__dash = DASH; kv._m.delete('dash_v1');
+  const dsh = await (await call(e, '/admin', {cookie: adm})).text();
+  assert.match(dsh, /<label for="at4">Removals to check <b>2<\/b><\/label>/); assert.match(dsh, /<div class="pane p4">/); assert.match(dsh, /Mar 1, 2026<\/span>/); assert.match(dsh, /href="\/admin\/removals"[^>]*>View all \(2\)/);
+  assert.ok(!/Needs attention[\s\S]*Removals not done/.test(dsh));
   // table not created yet (migration not run): a clear message, not an error page
   DB._d.exec('DROP TABLE removal_reviews');
   const nomig = await call(e, '/admin/removals', {cookie: adm}); assert.equal(nomig.status, 200); assert.match(await nomig.text(), /One setup step is missing/);

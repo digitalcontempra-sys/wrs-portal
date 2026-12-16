@@ -550,8 +550,8 @@ var PLACES = [["Headingley", -97.4049, 49.8753], ["Oak Bluff", -97.3211, 49.7751
 // src/admin/areamap.js
 var LNG0 = -97.52;
 var LNG1 = -96.77;
-var LAT0 = 49.68;
-var LAT1 = 50.1;
+var LAT0 = 49.635;
+var LAT1 = 50.135;
 var COS = Math.cos(49.9 * Math.PI / 180);
 var SCALE = 1300;
 var W = Math.round((LNG1 - LNG0) * COS * SCALE);
@@ -929,13 +929,13 @@ a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),
 @keyframes pl{0%{box-shadow:0 0 0 0 rgba(201,138,11,.6)}70%{box-shadow:0 0 0 11px rgba(201,138,11,0)}100%{box-shadow:0 0 0 0 rgba(201,138,11,0)}}
 @media(prefers-reduced-motion:reduce){.pulse{animation:none}}
 .body{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;grid-template-areas:"hero" "rail" "main"}
-.hero{grid-area:hero;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+.hero{grid-area:hero;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:stretch}
 .stack{display:flex;flex-direction:column;gap:18px;min-width:0}.stack>.card{flex:1}
 @media(max-width:1499px){.hero{grid-template-columns:minmax(0,1fr)}.stack{flex-direction:row}.stack>.card{min-width:0;flex:1 1 0}}
 @media(max-width:900px){.stack{flex-direction:column}}
 .main-col{grid-area:main;display:grid;gap:18px;min-width:0}
 .rail{grid-area:rail;align-self:start}
-@media(min-width:1500px){.body{grid-template-columns:minmax(0,1fr) 370px;grid-template-areas:"hero hero" "main rail"}.rail{position:sticky;top:20px}}
+@media(min-width:1500px){.body{grid-template-columns:minmax(0,1fr) 370px;grid-template-areas:"hero hero" "charts rail" "tables ."}.main-col{display:contents}.main-col>.g.eq{grid-area:charts}.main-col>.g:not(.eq){grid-area:tables}.rail{align-self:stretch;display:flex;flex-direction:column}.rail .pane{flex:1;flex-direction:column}.rail .pane .cta{margin-top:auto}}
 .g{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;align-items:start}
 .g.eq{align-items:stretch}.g.eq>.card{display:flex;flex-direction:column}.g.eq>.card>.splitw{margin:auto 0}
 .c5{grid-column:span 5}.c6{grid-column:span 6}.c7{grid-column:span 7}
@@ -943,12 +943,12 @@ a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),
 .ax{font-size:11px;fill:#6e6e73}.vl{font-size:12.5px;font-weight:700;fill:#1d1d1f}
 .donut{width:190px;height:190px;flex:none}.dbig{font-size:30px;font-weight:700;fill:#1d1d1f}.dsm{font-size:11.5px;fill:#6e6e73}
 
-.mapc{container-type:inline-size}
+.mapc{container-type:inline-size;display:flex;flex-direction:column}.mapc .mapi{flex:1;align-items:center}
 .mapi{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:22px;align-items:start}
 @container (max-width:640px){.mapi{grid-template-columns:minmax(0,1fr)}.mapw{max-width:460px;margin:0 auto}}
 .amap{width:100%;height:auto;display:block;font-family:inherit}
 .arl{margin-top:0}.mapt .mapnote{margin-top:12px;font-size:12.5px}
-.ar{display:grid;grid-template-columns:14px minmax(0,1fr) auto 42px;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid #EEF0F4;font-size:14px}
+.ar{display:grid;grid-template-columns:14px minmax(0,1fr) auto 42px;gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid #EEF0F4;font-size:14px}
 .ar i{width:14px;height:14px;border-radius:4px}.ar.sur i{border:1px solid #C9D0DE}
 .ar span small{display:block;font-size:12px;color:#6b7280;font-weight:400}.ar b{font-weight:700}.ar em{font-style:normal;color:#6b7280;text-align:right}
 .mapnote{margin:10px 0 0;padding:10px 12px;border-radius:12px;background:#FFF7E0;color:#6B4A00;font-size:13px;line-height:1.45}
@@ -974,19 +974,19 @@ a.k:hover{box-shadow:0 14px 34px rgba(0,0,0,.30),0 0 0 3px rgba(74,120,230,.55),
 .mini{display:inline-block;height:8px;border-radius:999px;background:#1D4ED8;vertical-align:middle;margin-left:8px;min-width:3px}
 .at{position:relative}
 .at input{position:absolute;opacity:0;width:1px;height:1px}
-.at .tabs{display:grid;gap:6px;margin:0 0 14px}
-.at .tabs label{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:14px;background:#F2F2F5;font-size:13.5px;font-weight:500;cursor:pointer;color:#3a3a3c}
+.at .tabs{display:grid;gap:5px;margin:0 0 10px}
+.at .tabs label{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 14px;border-radius:13px;background:#F2F2F5;font-size:13.5px;font-weight:500;cursor:pointer;color:#3a3a3c}
 .at .tabs label b{font-weight:700}
 .at .pane{display:none}
-#at1:checked~.tabs label[for=at1],#at2:checked~.tabs label[for=at2],#at3:checked~.tabs label[for=at3]{background:#0b0b0d;color:#fff}
-#at1:focus-visible~.tabs label[for=at1],#at2:focus-visible~.tabs label[for=at2],#at3:focus-visible~.tabs label[for=at3]{outline:3px solid #4A78E6;outline-offset:2px}
-#at1:checked~.p1,#at2:checked~.p2,#at3:checked~.p3{display:block}
-.pane .it{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+#at1:checked~.tabs label[for=at1],#at2:checked~.tabs label[for=at2],#at3:checked~.tabs label[for=at3],#at4:checked~.tabs label[for=at4]{background:#0b0b0d;color:#fff}
+#at1:focus-visible~.tabs label[for=at1],#at2:focus-visible~.tabs label[for=at2],#at3:focus-visible~.tabs label[for=at3],#at4:focus-visible~.tabs label[for=at4]{outline:3px solid #4A78E6;outline-offset:2px}
+#at1:checked~.p1,#at2:checked~.p2,#at3:checked~.p3,#at4:checked~.p4{display:flex;flex-direction:column}.pane .it:nth-child(n+4){display:none}.at .pane{min-height:188px}
+.pane .it{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line);font-size:13.5px}
 .pane .it div{min-width:0}.pane .it b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pane .it small{color:var(--quiet);font-size:12.5px}
 .pane .ok{padding:14px 0;color:var(--quiet);font-size:13.5px}
 .pane .cta{margin-top:14px;width:100%}
 .stale{margin:0}
-@media(max-width:1499px){.pane .it:nth-child(n+6){display:none}}
+
 @media(max-width:1000px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:1000px){.c5,.c6,.c7{grid-column:span 12}}
 @media(max-width:560px){.kpis{grid-template-columns:1fr}.sbr{grid-template-columns:92px minmax(0,1fr)}.donut{width:160px;height:160px}}
@@ -1015,8 +1015,9 @@ function renderDashboard(session, cache, stats, nowMs) {
   const reqs = '<section class="card k" aria-label="Requests">' + kpiTop("Requests, last 30 days", "calendar", "#FFF1CC", "#854D0E") + '<div class="row"><div class="nu">' + fmt(k.requests_30d) + '</div></div><div class="ft">' + fmt(k.requests_7d) + ' in the last 7 days</div><div class="dl-w">' + delta(k.requests_30d, k.requests_prev_30d, "vs previous 30 days") + '</div><div class="kf q">Weekly detail below</div></section>';
   const pct = share(stats.portalUsers, k.agents_with_onsite);
   const portal = '<section class="card k" aria-label="Portal access">' + kpiTop("Portal access", "user", "#ECECF0", "#3a3a3c") + '<div class="row"><div class="nu">' + fmt(stats.portalUsers) + '</div></div><div class="ft" title="Realtors with signs on site">of ' + fmt(k.agents_with_onsite) + " realtors (" + pct + '%)</div><div class="pbar" role="img" aria-label="' + pct + ' percent"><i style="width:' + Math.max(pct, 1) + '%"></i></div><div class="kf"><a class="cta line" href="/admin/users">Add users' + arrow + "</a></div></section>";
-  const pane = (cls, items, n, href, label) => '<div class="pane ' + cls + '">' + (items.length ? items.map((i) => '<div class="it"><div><b>' + esc(i.address || "-") + "</b><small>" + esc(i.agent) + "</small></div>" + (i.days === null ? '<span class="muted">no date</span>' : '<span class="chip' + (i.days > 365 ? " off" : i.days > 30 ? " warn" : "") + '">' + fmt(i.days) + " d</span>") + "</div>").join("") : '<div class="ok">Nothing here right now.</div>') + '<a class="cta solid" href="' + href + '" target="_blank" rel="noopener">' + label + " (" + fmt(n) + ")" + arrow + "</a></div>";
-  const attn = '<section class="card at rail" aria-label="Needs attention"><h3>Needs attention</h3><p class="sub">Pick a list. The ten oldest are shown.</p><input type="radio" name="at" id="at1" checked><input type="radio" name="at" id="at2"><input type="radio" name="at" id="at3"><div class="tabs" role="presentation"><label for="at1">In queue over 30 days <b>' + fmt(k.queue_gt30) + '</b></label><label for="at2">Removals in queue <b>' + fmt(k.pending_removes) + '</b></label><label for="at3">On site over 1 year <b>' + fmt(k.onsite_gt365) + "</b></label></div>" + pane("p1", d.attn.queue, k.queue_gt30, "/admin/signs?view=queue&min=30", "View all") + pane("p2", d.attn.remove, k.pending_removes, "/admin/signs?view=queue&service=Remove", "View all") + pane("p3", d.attn.old, k.onsite_gt365, "/admin/signs?min=365", "View all") + "</section>";
+  const pane = (cls, items, n, href, label) => '<div class="pane ' + cls + '">' + (items.length ? items.map((i) => '<div class="it"><div><b>' + esc(i.address || "-") + "</b><small>" + esc(i.agent) + "</small></div>" + (i.text ? '<span class="chip">' + esc(i.text) + "</span>" : i.days === null ? '<span class="muted">no date</span>' : '<span class="chip' + (i.days > 365 ? " off" : i.days > 30 ? " warn" : "") + '">' + fmt(i.days) + " d</span>") + "</div>").join("") : '<div class="ok">Nothing here right now.</div>') + '<a class="cta solid" href="' + href + '" target="_blank" rel="noopener">' + label + " (" + fmt(n) + ")" + arrow + "</a></div>";
+  const rem = stats.removals || null;
+  const attn = '<section class="card at rail" aria-label="Needs attention"><h3>Needs attention</h3><p class="sub">Pick a list. The oldest are shown.</p><input type="radio" name="at" id="at1" checked><input type="radio" name="at" id="at2"><input type="radio" name="at" id="at3">' + (rem ? '<input type="radio" name="at" id="at4">' : "") + '<div class="tabs" role="presentation"><label for="at1">In queue over 30 days <b>' + fmt(k.queue_gt30) + '</b></label><label for="at2">Removals in queue <b>' + fmt(k.pending_removes) + '</b></label><label for="at3">On site over 1 year <b>' + fmt(k.onsite_gt365) + "</b></label>" + (rem ? '<label for="at4">Removals to check <b>' + fmt(rem.todo) + "</b></label>" : "") + "</div>" + pane("p1", d.attn.queue, k.queue_gt30, "/admin/signs?view=queue&min=30", "View all") + pane("p2", d.attn.remove, k.pending_removes, "/admin/signs?view=queue&service=Remove", "View all") + pane("p3", d.attn.old, k.onsite_gt365, "/admin/signs?min=365", "View all") + (rem ? pane("p4", rem.items, rem.todo, "/admin/removals", "View all") : "") + "</section>";
   const buckets = d.buckets.filter((b) => b.n > 0 || b.label !== "No valid date").map((b, i) => ({ label: b.label, n: b.n, color: b.label === "No valid date" ? "#C9D3D3" : AGE_RAMP[Math.min(i, AGE_RAMP.length - 1)] }));
   const maxA = Math.max(1, ...d.topAgents.map((a) => a.n)), maxO = Math.max(1, ...d.topOffices.map((o) => o.n));
   const bar = (n, max) => '<span class="mini" style="width:' + Math.max(3, Math.round(n / max * 70)) + 'px"></span>';
@@ -1217,6 +1218,17 @@ async function removalsToCheck(env, DB) {
     return null;
   }
 }
+async function removalsSummary(env, DB, n = 4) {
+  try {
+    const text = await loadRemovals(env);
+    if (!text) return null;
+    const reviewed = new Set(((await DB.prepare("SELECT key FROM removal_reviews").bind().all()).results || []).map((r2) => r2.key));
+    const r = queryRemovals(text, reviewed, { show: "todo", page: 1 });
+    return { todo: r.total, items: r.items.slice(0, n).map((i) => ({ address: i.address, agent: i.agent, days: null, text: i.date })) };
+  } catch (e) {
+    return null;
+  }
+}
 function parseRemovalsQuery(url) {
   const sp = url.searchParams;
   return { show: sp.get("show") === "done" ? "done" : "todo", q: (sp.get("q") || "").trim().slice(0, 80), page: Math.max(1, Math.min(1e3, parseInt(sp.get("p"), 10) || 1)) };
@@ -1358,12 +1370,13 @@ async function adminRoutes(request, env, ctx, url, sess, DB) {
   const msgKey = url.searchParams.get("m") || "";
   const note = ADMIN_MSGS[msgKey] || "";
   if (path2 === "/admin" && !post) {
-    const [cache, pu, lm] = await Promise.all([
+    const [cache, pu, lm, removals] = await Promise.all([
       loadDashboard(env),
       DB.prepare("SELECT COUNT(*) AS n FROM users WHERE active = 1 AND role != 'admin'").bind().first(),
-      DB.prepare("SELECT username, address, message, ts FROM maintenance_requests WHERE status = 'new' ORDER BY ts DESC, id DESC LIMIT 3").bind().all()
+      DB.prepare("SELECT username, address, message, ts FROM maintenance_requests WHERE status = 'new' ORDER BY ts DESC, id DESC LIMIT 3").bind().all(),
+      removalsSummary(env, DB)
     ]);
-    return html(renderDashboard(session, cache, { newMaint: await newCount(), portalUsers: pu.n, latestMaint: lm.results || [], note }, Date.now()));
+    return html(renderDashboard(session, cache, { newMaint: await newCount(), portalUsers: pu.n, latestMaint: lm.results || [], note, removals }, Date.now()));
   }
   if ((path2 === "/admin/signs" || path2 === "/admin/signs.csv") && !post) {
     const text = await loadSigns(env);
