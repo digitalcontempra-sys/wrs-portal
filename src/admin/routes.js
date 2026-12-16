@@ -2,7 +2,7 @@ import { pickFiles, saveFiles } from '../shared/files.js';
 import { ADMIN_MSGS, parseAliases, renderAdminUserEdit, renderAdminUsers, renderMaintForm, renderMaintInbox, renderTempPassword, sameOrigin, tempPassword } from './views.js';
 import { loadDashboard, renderDashboard } from './dashboard.js';
 import { loadSigns, parseSignsQuery, querySigns, renderSigns, signsCsv } from './signs.js';
-import { countRemovals, loadRemovals, parseRemovalsQuery, queryRemovals, removalsToCheck, renderRemovals } from './removals.js';
+import { countRemovals, loadRemovals, parseRemovalsQuery, queryRemovals, removalsSummary, removalsToCheck, renderRemovals } from './removals.js';
 import { audit, dbUser, hashPassword } from '../shared/auth.js';
 import { SEC_HEADERS } from '../shared/security.js';
 import { renderLogin } from '../ui/layout.js';
@@ -44,9 +44,9 @@ export async function adminRoutes(request, env, ctx, url, sess, DB) {
   const note = ADMIN_MSGS[msgKey] || '';
 
   if (path === '/admin' && !post) {
-      const [cache, pu, lm] = await Promise.all([loadDashboard(env), DB.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND role != \'admin\'').bind().first(),
-        DB.prepare("SELECT username, address, message, ts FROM maintenance_requests WHERE status = 'new' ORDER BY ts DESC, id DESC LIMIT 3").bind().all()]);
-      return html(renderDashboard(session, cache, {newMaint: await newCount(), portalUsers: pu.n, latestMaint: lm.results || [], note}, Date.now()));
+      const [cache, pu, lm, removals] = await Promise.all([loadDashboard(env), DB.prepare('SELECT COUNT(*) AS n FROM users WHERE active = 1 AND role != \'admin\'').bind().first(),
+        DB.prepare("SELECT username, address, message, ts FROM maintenance_requests WHERE status = 'new' ORDER BY ts DESC, id DESC LIMIT 3").bind().all(), removalsSummary(env, DB)]);
+      return html(renderDashboard(session, cache, {newMaint: await newCount(), portalUsers: pu.n, latestMaint: lm.results || [], note, removals}, Date.now()));
   }
 
   if ((path === '/admin/signs' || path === '/admin/signs.csv') && !post) {
