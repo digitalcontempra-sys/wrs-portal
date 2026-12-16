@@ -2,6 +2,7 @@ import { pickFiles, saveFiles } from '../shared/files.js';
 import { ADMIN_MSGS, parseAliases, renderAdminUserEdit, renderAdminUsers, renderMaintForm, renderMaintInbox, renderTempPassword, sameOrigin, tempPassword } from './views.js';
 import { loadDashboard, renderDashboard } from './dashboard.js';
 import { loadSigns, parseSignsQuery, querySigns, renderSigns, signsCsv } from './signs.js';
+import { countRemovals, loadRemovals, parseRemovalsQuery, queryRemovals, renderRemovals } from './removals.js';
 import { audit, dbUser, hashPassword } from '../shared/auth.js';
 import { SEC_HEADERS } from '../shared/security.js';
 import { renderLogin } from '../ui/layout.js';
@@ -58,6 +59,24 @@ export async function adminRoutes(request, env, ctx, url, sess, DB) {
       return new Response(signsCsv(all.items), {headers: {'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="signs-' + query.view + '.csv"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}});
     }
     return html(renderSigns(session, text, query, text ? querySigns(text, query) : {total: 0, items: []}, await newCount()));
+  }
+
+  if (path === '/admin/removals' && !post) {
+    const text = await loadRemovals(env);
+    let reviewed = new Set(), setup = false;
+    try { reviewed = new Set(((await DB.prepare('SELECT key FROM removal_reviews').bind().all()).results || []).map(r => r.key)); } catch (e) { setup = true; }
+    const query = parseRemovalsQuery(url);
+    return html(renderRemovals(session, text, text ? countRemovals(text, reviewed) : null, query, text && !setup ? queryRemovals(text, reviewed, query) : {total: 0, items: []}, await newCount(), setup));
+  }
+  if ((path === '/admin/removals/review' || path === '/admin/removals/undo') && post) {
+    const f = await request.formData(), key = String(f.get('key') || '');
+    const back = /^[?][A-Za-z0-9=&%_.+-]*$/.test(String(f.get('back') || '')) ? String(f.get('back')) : '';
+    if (/^[0-9a-f]{16}$/.test(key)) {
+      if (path.endsWith('/review')) await DB.prepare('INSERT OR IGNORE INTO removal_reviews (key, reviewed_by) VALUES (?1, ?2)').bind(key, me.username).run();
+      else await DB.prepare('DELETE FROM removal_reviews WHERE key = ?1').bind(key).run();
+      audit(DB, ctx, me, path.endsWith('/review') ? 'removal_reviewed' : 'removal_unreviewed', key);
+    }
+    return redir('/admin/removals' + back);
   }
 
   if (path === '/admin/users' && !post) {

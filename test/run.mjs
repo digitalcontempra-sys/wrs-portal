@@ -38,6 +38,7 @@ function setup({users, rows, sheetError = false}) {
     if (opts.method === 'PUT') { calls.puts.push(JSON.parse(opts.body).values[0]); return json({ok: true}); }
     if (url.includes('values:batchGet')) { calls.dash = (calls.dash || 0) + 1; if (globalThis.__dashFail) return json({error: {message: 'boom'}}); return json({valueRanges: [{values: globalThis.__dash || []}, {values: globalThis.__snap || []}]}); }
     if (url.includes('/values/SIGNS')) { calls.signs = (calls.signs || 0) + 1; if (globalThis.__signsFail) return json({error: {message: 'no tab'}}); return json({values: globalThis.__signs || []}); }
+    if (url.includes('/values/REMOVALS')) { if (globalThis.__remFail) return json({error: {message: 'no tab'}}); return json({values: globalThis.__rem || []}); }
     if (url.includes('/values/USERS')) return json({values: [['username', 'password', 'agent_match', 'office'], ...users]});
     if (url.includes('/values/Infinity')) return json({values: [HDR, ...rows]});
     return json({});
@@ -600,9 +601,14 @@ await t('signs list: auth, views, filters, search, escaping, pagination, CSV saf
   const q = await (await call(e, '/admin/signs?view=queue', {cookie: adm})).text(); assert.match(q, /1 to 1 of 1/); assert.match(q, /Remove/);
   assert.match(await (await call(e, '/admin/signs?min=365', {cookie: adm})).text(), /1 to 1 of 1/);
   assert.match(await (await call(e, '/admin/signs?min=30', {cookie: adm})).text(), /1 to 1 of 1/);
+  assert.match(await (await call(e, '/admin/signs?min=10&max=100', {cookie: adm})).text(), /1 to 1 of 1/);      // a range: only the 17-day sign
+  assert.match(await (await call(e, '/admin/signs?max=10', {cookie: adm})).text(), /1 to 1 of 1/);            // up to 10 days: the 6-day sign
+  assert.match(await (await call(e, '/admin/signs?min=5&max=800', {cookie: adm})).text(), /1 to 3 of 3/);     // signs with no date never fall inside a range
+  assert.match(await (await call(e, '/admin/signs?min=999', {cookie: adm})).text(), /No signs match/);
+  assert.match(await (await call(e, '/admin/signs', {cookie: adm})).text(), /name="min"[^>]*placeholder="From day"/);
   assert.match(await (await call(e, '/admin/signs?service=For%20Rent', {cookie: adm})).text(), /1 to 1 of 1/);
   assert.match(await (await call(e, '/admin/signs?q=ann%20lee', {cookie: adm})).text(), /1 to 1 of 1/);
-  assert.match(await (await call(e, '/admin/signs?min=999&service=Nope&p=-3', {cookie: adm})).text(), /1 to 4 of 4/);
+  assert.match(await (await call(e, '/admin/signs?min=abc&max=-5&service=Nope&p=-3', {cookie: adm})).text(), /1 to 4 of 4/);
   assert.match(await (await call(e, '/admin/signs?q=zzz', {cookie: adm})).text(), /No signs match/);
   const csv = await call(e, '/admin/signs.csv', {cookie: adm}); assert.match(csv.headers.get('Content-Type'), /text\/csv/); assert.match(csv.headers.get('Content-Disposition'), /attachment/);
   const ct = await csv.text(); assert.match(ct, /^Status,Days,Requested,Address,Service,Realtor,Office\r\n/); assert.match(ct, /"Ann Lee, Jr"/); assert.match(ct, /'=HYPERLINK\(""x""\)/); assert.ok(!/,=HYPERLINK/.test(ct));
@@ -615,6 +621,48 @@ await t('signs list: auth, views, filters, search, escaping, pagination, CSV saf
   kv._m.delete('signs_v1'); globalThis.__signsFail = true;
   assert.match(await (await call(e, '/admin/signs', {cookie: adm})).text(), /not ready yet/);
   assert.equal((await call(e, '/admin/signs.csv', {cookie: adm})).status, 404);
+});
+
+const REM = [
+  ['Oct 1, 2026', '12 Oak St', 'Ann Lee', 'Remax', 'No sign found at this address'],
+  ['Mar 1, 2026', '<b>20 Elm St</b>', 'Rob Lee', 'RLP', 'Same address, different realtor: 20 Elm St · For Sale · Jan 9, 2026 · Bob Roe'],
+  ['Mar 5, 2026', '30 Maple Rd', 'Cy Doe', 'RLP', 'Same number, different street: 30 Pine St'],
+];
+const REM_KEYS = ['aaaaaaaaaaaaaaa1', 'aaaaaaaaaaaaaaa2', 'aaaaaaaaaaaaaaa3'];
+const mkRem = () => [[JSON.stringify({total: REM.length})]].concat(REM.map((r, i) => [REM_KEYS[i] + '\t' + JSON.stringify(r)]));
+await t('removals to check: list, Reviewed hides for everyone, undo, search, escaping, setup messages', async () => {
+  globalThis.__rem = mkRem(); globalThis.__remFail = false; globalThis.__signs = mkSigns(SIGNS_ROWS); globalThis.__signsFail = false;
+  const {e, adm, ali, DB, kv} = await adminSetup();
+  assert.equal((await call(e, '/admin/removals', {cookie: ali})).status, 403);
+  assert.equal((await call(e, '/admin/removals/review', {method: 'POST', cookie: ali, form: {key: REM_KEYS[0]}})).status, 403);
+  assert.match(await (await call(e, '/admin/removals', {})).text(), /Sign in/);
+  const pg = await (await call(e, '/admin/removals', {cookie: adm})).text();
+  assert.match(pg, /Removals to check <b>3<\/b>/); assert.match(pg, /1 to 3 of 3/); assert.match(pg, /No sign found at this address/); assert.match(pg, /Reviewed 0/);
+  assert.ok(!pg.includes('<b>20 Elm St</b>') && pg.includes('&lt;b&gt;20 Elm St')); assert.ok(pg.indexOf('12 Oak St') < pg.indexOf('30 Maple Rd'));
+  assert.match(await (await call(e, '/admin/signs', {cookie: adm})).text(), /href="\/admin\/removals">Removals to check/);
+  // a person marks one as reviewed: it leaves the list for everyone and is remembered with who did it
+  const r1 = await call(e, '/admin/removals/review', {method: 'POST', cookie: adm, form: {key: REM_KEYS[1], back: ''}});
+  assert.equal(r1.status, 302); assert.equal(r1.headers.get('Location'), '/admin/removals');
+  const after = await (await call(e, '/admin/removals', {cookie: adm})).text();
+  assert.match(after, /Removals to check <b>2<\/b>/); assert.match(after, /1 to 2 of 2/); assert.ok(!after.includes('Rob Lee')); assert.match(after, /Reviewed 1/);
+  const done = await (await call(e, '/admin/removals?show=done', {cookie: adm})).text(); assert.match(done, /1 to 1 of 1/); assert.match(done, /Rob Lee/); assert.match(done, />Undo</);
+  await call(e, '/admin/removals/review', {method: 'POST', cookie: adm, form: {key: REM_KEYS[1]}});          // twice is harmless
+  assert.match(await (await call(e, '/admin/removals?show=done', {cookie: adm})).text(), /1 to 1 of 1/);
+  assert.match(await (await call(e, '/admin/removals?q=maple', {cookie: adm})).text(), /1 to 1 of 1/);
+  // bad input is ignored, the redirect only goes back to a plain query string
+  const bad = await call(e, '/admin/removals/review', {method: 'POST', cookie: adm, form: {key: "x'; DROP TABLE users;--", back: '//evil.example'}});
+  assert.equal(bad.status, 302); assert.equal(bad.headers.get('Location'), '/admin/removals');
+  assert.equal((await call(e, '/admin/removals/review', {method: 'POST', cookie: adm, form: {key: REM_KEYS[0], back: '?show=done'}})).headers.get('Location'), '/admin/removals?show=done');
+  const un = await call(e, '/admin/removals/undo', {method: 'POST', cookie: adm, form: {key: REM_KEYS[1]}}); assert.equal(un.status, 302);
+  assert.match(await (await call(e, '/admin/removals', {cookie: adm})).text(), /Removals to check <b>2<\/b>/);
+  assert.equal((await call(e, '/admin/removals/review', {method: 'POST', cookie: adm, form: {key: REM_KEYS[2]}, origin: 'https://evil.example'})).status, 403);
+  // table not created yet (migration not run): a clear message, not an error page
+  DB._d.exec('DROP TABLE removal_reviews');
+  const nomig = await call(e, '/admin/removals', {cookie: adm}); assert.equal(nomig.status, 200); assert.match(await nomig.text(), /One setup step is missing/);
+  // missing tab
+  kv._m.delete('removals_v1'); globalThis.__remFail = true;
+  DB._d.exec("CREATE TABLE removal_reviews (key TEXT PRIMARY KEY, reviewed_by TEXT NOT NULL DEFAULT '', reviewed_at TEXT NOT NULL DEFAULT (datetime('now')))");
+  assert.match(await (await call(e, '/admin/removals', {cookie: adm})).text(), /not ready yet/);
 });
 
 await t('sheet fallback mode (no DB): /admin and /maintenance do not exist', async () => {

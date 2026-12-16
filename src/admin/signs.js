@@ -8,7 +8,6 @@ import { adminShell } from './shell.js';
 // Cache (KV, text): line 1 = JSON meta; then one line per sign: "<status>\t<days>\t<service lowercase>\t<search text>\t<JSON [date,address,service,agent,office]>".
 export const SIGNS_KEY = 'signs_v1';
 export const PER_PAGE = 50;
-export const MIN_AGES = [0, 30, 90, 180, 365];
 
 // values = column H of SIGNS: H1 = JSON {counts, services}, H2.. = prepared lines (see shared/signline.js). No per-row work here.
 export function buildSignsText(values) {
@@ -38,7 +37,7 @@ export async function loadSigns(env) {
 }
 
 // Filters one view of the cached text. Returns {total, items} where items = the requested page (objects), or with perPage 0 all matching CSV rows (strings).
-export function querySigns(text, {view, min = 0, service = '', q = '', page = 1, perPage = PER_PAGE}) {
+export function querySigns(text, {view, min = 0, max = 0, service = '', q = '', page = 1, perPage = PER_PAGE}) {
   const lines = text.split('\n'), svc = service.toLowerCase(), needle = q.toLowerCase();
   const start = perPage ? (page - 1) * perPage : 0;
   let total = 0; const picked = [];
@@ -47,7 +46,9 @@ export function querySigns(text, {view, min = 0, service = '', q = '', page = 1,
     if (a === -1 || ln.slice(0, a) !== view) continue;
     const b = ln.indexOf('\t', a + 1), c = ln.indexOf('\t', b + 1), d = ln.indexOf('\t', c + 1), e = ln.indexOf('\t', d + 1);
     const days = ln.slice(a + 1, b);
-    if (min && (days === '' || +days < min)) continue;
+    if ((min || max) && days === '') continue;
+    if (min && +days < min) continue;
+    if (max && +days > max) continue;
     if (svc && ln.slice(b + 1, c) !== svc) continue;
     if (needle && !ln.slice(c + 1, d).includes(needle)) continue;
     total++;
@@ -61,22 +62,24 @@ export function querySigns(text, {view, min = 0, service = '', q = '', page = 1,
 export function parseSignsQuery(url, services) {
   const sp = url.searchParams;
   const view = sp.get('view') === 'queue' ? 'queue' : 'onsite';
-  const min = MIN_AGES.includes(+sp.get('min')) ? +sp.get('min') : 0;
+  const num = v => { const n = parseInt(v, 10); return n > 0 ? Math.min(n, 3650) : 0; };
+  const min = num(sp.get('min')), max = num(sp.get('max'));
   const service = services.includes(sp.get('service')) ? sp.get('service') : '';
   const q = (sp.get('q') || '').trim().slice(0, 80);
   const page = Math.max(1, Math.min(1000, parseInt(sp.get('p'), 10) || 1));
-  return {view, min, service, q, page};
+  return {view, min, max, service, q, page};
 }
 const qs = o => { const p = Object.entries(o).filter(([, v]) => v !== '' && v !== 0 && v !== 1 && v != null).map(([k, v]) => k + '=' + encodeURIComponent(v)); return p.length ? '?' + p.join('&') : ''; };
 
 export const signsCsv = csvRows => ['Status,Days,Requested,Address,Service,Realtor,Office'].concat(csvRows).join('\r\n') + '\r\n';
 
-const SIGNS_CSS = `
+export const SIGNS_CSS = `
 .sg-h{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap;margin-bottom:6px}
 .sg-tabs{display:flex;gap:8px;margin:14px 0}
 .sg-tabs a{display:inline-flex;gap:8px;align-items:center;padding:9px 16px;border-radius:999px;background:#F2F2F5;font-size:14px;font-weight:600;color:#3a3a3c}
 .sg-tabs a.on{background:#0b0b0d;color:#fff}.sg-tabs a b{font-weight:700}
-.sg-f{display:grid;grid-template-columns:minmax(180px,1fr) 170px 170px auto;gap:10px;margin:0 0 16px;align-items:center}
+.sg-r{display:flex;gap:8px;align-items:center}.sg-r span{font-size:13px;color:var(--quiet)}.sg-r input{width:100%}
+.sg-f{display:grid;grid-template-columns:minmax(180px,1fr) 230px 170px auto;gap:10px;margin:0 0 16px;align-items:center}
 .sg-f input,.sg-f select{margin:0}
 .sg-p{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;flex-wrap:wrap}
 .dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:7px;vertical-align:baseline}
@@ -87,8 +90,8 @@ export function renderSigns(session, text, query, result, newCount) {
   if (!text) {
     return adminShell(session, 'signs', '<div class="panel wide"><h2>Signs</h2><div class="empty" style="box-shadow:none;padding:30px 0"><h3>The list is not ready yet</h3><p>The Sheet has not written the SIGNS tab. Create an empty tab named <b>SIGNS</b> in the Sheet, paste the newest script, run <b>wrsRefreshDashboard</b> once and reload.</p></div></div>', newCount);
   }
-  const meta = JSON.parse(text.slice(0, text.indexOf('\n'))), {view, min, service, q, page} = query;
-  const keep = {min, service, q};
+  const meta = JSON.parse(text.slice(0, text.indexOf('\n'))), {view, min, max, service, q, page} = query;
+  const keep = {min, max, service, q};
   const pages = Math.max(1, Math.ceil(result.total / PER_PAGE)), from = result.total ? (page - 1) * PER_PAGE + 1 : 0, to = Math.min(result.total, page * PER_PAGE);
   const tab = (v, label, n) => '<a href="/admin/signs' + qs({view: v === 'onsite' ? '' : v}) + '"' + (view === v ? ' class="on" aria-current="page"' : '') + '>' + label + ' <b>' + fmt(n) + '</b></a>';
   const rows = result.items.map(i => '<tr><td>' + esc(i.address || '-') + '</td><td><a href="/admin/users?q=' + encodeURIComponent(i.agent) + '">' + esc(i.agent || '-') + '</a></td><td>' + esc(i.office) + '</td>'
@@ -99,10 +102,10 @@ export function renderSigns(session, text, query, result, newCount) {
   const pager = (label, p, on) => on ? '<a class="btn ghost sm" href="/admin/signs' + qs({view: view === 'onsite' ? '' : view, ...keep, p}) + '">' + label + '</a>' : '<span class="btn ghost sm" style="opacity:.4">' + label + '</span>';
   const body = '<div class="panel wide"><div class="sg-h"><div><h2>Signs</h2><div class="sub">Installed signs and open requests, oldest first. Updated with the Sheet every 10 minutes.</div></div>'
     + '<a class="btn dark sm" href="/admin/signs.csv' + qs({view: view === 'onsite' ? '' : view, ...keep}) + '">Export CSV</a></div>'
-    + '<nav class="sg-tabs" aria-label="Signs">' + tab('onsite', 'On site', meta.counts.onsite) + tab('queue', 'In queue', meta.counts.queue) + '</nav>'
+    + '<nav class="sg-tabs" aria-label="Signs">' + tab('onsite', 'On site', meta.counts.onsite) + tab('queue', 'In queue', meta.counts.queue) + '<a href="/admin/removals">Removals to check</a></nav>'
     + '<form class="sg-f" method="GET" action="/admin/signs"><input type="hidden" name="view" value="' + view + '">'
     + '<input type="search" name="q" placeholder="Search address, realtor or office" value="' + esc(q) + '" aria-label="Search">'
-    + sel('min', [[0, 'Any age'], [30, 'Over 30 days'], [90, 'Over 90 days'], [180, 'Over 180 days'], [365, 'Over 1 year']], min)
+    + '<div class="sg-r" role="group" aria-label="Age in days"><input type="number" name="min" min="0" max="3650" inputmode="numeric" placeholder="From day" value="' + (min || '') + '" aria-label="From day"><span>to</span><input type="number" name="max" min="0" max="3650" inputmode="numeric" placeholder="To day" value="' + (max || '') + '" aria-label="To day"></div>'
     + sel('service', [['', 'All services']].concat(meta.services.map(s => [s, s])), service)
     + '<button class="btn dark" type="submit">Apply</button></form>'
     + '<div class="tblwrap"><table class="tbl"><thead><tr><th>Address</th><th>Realtor</th><th>Office</th><th>Service</th><th>Requested</th><th>Age</th></tr></thead><tbody>' + rows + '</tbody></table></div>'

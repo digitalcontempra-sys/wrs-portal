@@ -22,7 +22,7 @@ export function runScript(values, {fixedNow = '2026-12-07T18:00:00Z', existingTa
     tabs.set(name, s); return s;
   };
   mkSheet('Infinity List', values);
-  for (const n of ['ACTIVE', 'DASHBOARD', 'SNAPSHOTS', 'SIGNS', 'GEO']) mkSheet(n, existingTabs[n] || []);
+  for (const n of ['ACTIVE', 'DASHBOARD', 'SNAPSHOTS', 'SIGNS', 'REMOVALS', 'GEO']) mkSheet(n, existingTabs[n] || []);
   for (const n of missingTabs) tabs.delete(n);
   const ss = {getSheetByName: n => tabs.get(n) || null, insertSheet: () => { throw new Error('the script must not create tabs'); }};
   const fmt = (d, tz, f) => {

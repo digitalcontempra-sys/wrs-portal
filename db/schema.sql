@@ -42,3 +42,8 @@ CREATE TABLE IF NOT EXISTS maintenance_requests (
   resolved_at TEXT
 );
 CREATE INDEX IF NOT EXISTS maint_status ON maintenance_requests(status, ts);
+CREATE TABLE IF NOT EXISTS removal_reviews (
+  key         TEXT PRIMARY KEY,
+  reviewed_by TEXT NOT NULL DEFAULT '',
+  reviewed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);

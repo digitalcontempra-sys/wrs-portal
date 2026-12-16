@@ -91,3 +91,51 @@ export function getStatus(row, removeIdx) {
   }
   return 'completed';
 }
+
+// Short stable key for a row (used to remember which removals were reviewed). Two 32-bit hashes, 16 hex characters.
+export function rowKey(parts) {
+  const s = parts.join('|'); let a = 0x811c9dc5, b = 5381;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619) >>> 0; b = (Math.imul(b, 33) + c) >>> 0; }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+}
+
+// Removes that happened (they have a driver date) but closed no install: nothing in the Sheet matches them as the same
+// realtor, same place, installed on or before the Remove. These are the ones whose address or realtor name was typed differently.
+// Returns [{i, key, note}] (i = row index), newest Remove first. note says what is closest, so a person can fix or dismiss it.
+// status (optional) = the status of every row, so that a sign still on site is preferred as the closest match.
+// onlyOnSite (with status) keeps only the Removes whose closest sign is still on site: those are the ones that leave a sign
+// showing as On site that is probably gone. A Remove with nothing similar in the Sheet changes no count, so it is left out.
+export function orphanRemovals(rows, status, onlyOnSite) {
+  const idx = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i], svc = (r.service || '').trim().toLowerCase();
+    if ((svc !== 'for sale' && svc !== 'for rent') || isIgnored(r) || !hasDate(r['driver date'])) continue;
+    const p = addrParts(r.address), k = p.num || ('~' + addrKey(r.address));
+    if (!idx.has(k)) idx.set(k, []);
+    idx.get(k).push({i, agent: agentNorm(r.agent), t: parseDay(r.date), p});
+  }
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if ((r.service || '').trim().toLowerCase() !== 'remove' || isIgnored(r) || !hasDate(r['driver date'])) continue;
+    const p = addrParts(r.address), k = p.num || ('~' + addrKey(r.address)), ag = agentNorm(r.agent), t = parseDay(r.date), list = idx.get(k) || [];
+    if (list.some(x => sameAgent(ag, x.agent) && !(t < x.t) && (p.num ? sameSpot(p, x.p) : true))) continue;
+    // Why it did not match, from the closest sign: same place first, and among those one that is still on site.
+    const near = list.filter(x => !p.num || sameStreet(p.street, x.p.street));
+    const pool = near.length ? near : list;
+    if (status) pool.sort((a, b) => +(status[b.i] === 'onsite') - +(status[a.i] === 'onsite'));
+    const c = pool[0];
+    if (onlyOnSite && !(c && status && status[c.i] === 'onsite')) continue;
+    let note = 'No sign found at this address';
+    if (c) {
+      const cr = rows[c.i], what = [cr.address, cr.service, cr.date, cr.agent].filter(Boolean).join(' · ');
+      const why = !near.length ? 'Same number, different street'
+        : !sameAgent(ag, c.agent) ? 'Same address, different realtor'
+        : (t < c.t) ? 'Remove is dated before the install'
+        : 'Different unit';
+      note = why + ': ' + what;
+    }
+    out.push({i, key: rowKey([ag, String(r.address || '').toLowerCase().replace(/[^a-z0-9]/g, ''), String(r.date || '').toLowerCase().trim()]), note, t});
+  }
+  return out.sort((a, b) => (isNaN(b.t) ? -1 : b.t) - (isNaN(a.t) ? -1 : a.t));
+}
