@@ -273,7 +273,7 @@ export function renderDashboard(session, cache, stats, nowMs) {
     + '<a class="cta solid" href="' + href + '" target="_blank" rel="noopener">' + label + ' (' + fmt(n) + ')' + arrow + '</a></div>';
   const attn = '<section class="card at rail" aria-label="Needs attention"><h3>Needs attention</h3><p class="sub">Pick a list. The ten oldest are shown.</p>'
     + '<input type="radio" name="at" id="at1" checked><input type="radio" name="at" id="at2"><input type="radio" name="at" id="at3">'
-    + '<div class="tabs" role="presentation"><label for="at1">In queue over 30 days <b>' + fmt(k.queue_gt30) + '</b></label><label for="at2">Removals not done <b>' + fmt(k.pending_removes) + '</b></label><label for="at3">On site over 1 year <b>' + fmt(k.onsite_gt365) + '</b></label></div>'
+    + '<div class="tabs" role="presentation"><label for="at1">In queue over 30 days <b>' + fmt(k.queue_gt30) + '</b></label><label for="at2">Removals in queue <b>' + fmt(k.pending_removes) + '</b></label><label for="at3">On site over 1 year <b>' + fmt(k.onsite_gt365) + '</b></label></div>'
     + pane('p1', d.attn.queue, k.queue_gt30, '/admin/signs?view=queue&min=30', 'View all') + pane('p2', d.attn.remove, k.pending_removes, '/admin/signs?view=queue&service=Remove', 'View all') + pane('p3', d.attn.old, k.onsite_gt365, '/admin/signs?min=365', 'View all') + '</section>';
 
   const buckets = d.buckets.filter(b => b.n > 0 || b.label !== 'No valid date').map((b, i) => ({label: b.label, n: b.n, color: b.label === 'No valid date' ? '#C9D3D3' : AGE_RAMP[Math.min(i, AGE_RAMP.length - 1)]}));
