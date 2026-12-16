@@ -637,9 +637,9 @@ await t('removals to check: list, Reviewed hides for everyone, undo, search, esc
   assert.equal((await call(e, '/admin/removals/review', {method: 'POST', cookie: ali, form: {key: REM_KEYS[0]}})).status, 403);
   assert.match(await (await call(e, '/admin/removals', {})).text(), /Sign in/);
   const pg = await (await call(e, '/admin/removals', {cookie: adm})).text();
-  assert.match(pg, /Removals to check <b>3<\/b>/); assert.match(pg, /1 to 3 of 3/); assert.match(pg, /No sign found at this address/); assert.match(pg, /Reviewed 0/);
+  assert.match(pg, /On site <b>4<\/b>/); assert.match(pg, /In queue <b>1<\/b>/); assert.match(pg, /Removals to check <b>3<\/b>/); assert.match(pg, /1 to 3 of 3/); assert.match(pg, /No sign found at this address/); assert.match(pg, /Reviewed 0/);
   assert.ok(!pg.includes('<b>20 Elm St</b>') && pg.includes('&lt;b&gt;20 Elm St')); assert.ok(pg.indexOf('12 Oak St') < pg.indexOf('30 Maple Rd'));
-  assert.match(await (await call(e, '/admin/signs', {cookie: adm})).text(), /href="\/admin\/removals">Removals to check/);
+  assert.match(await (await call(e, '/admin/signs', {cookie: adm})).text(), /href="\/admin\/removals">Removals to check <b>3<\/b>/);       // the count shows on every tab
   // a person marks one as reviewed: it leaves the list for everyone and is remembered with who did it
   const r1 = await call(e, '/admin/removals/review', {method: 'POST', cookie: adm, form: {key: REM_KEYS[1], back: ''}});
   assert.equal(r1.status, 302); assert.equal(r1.headers.get('Location'), '/admin/removals');

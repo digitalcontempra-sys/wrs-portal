@@ -86,7 +86,7 @@ export const SIGNS_CSS = `
 @media(max-width:700px){.sg-f{grid-template-columns:1fr 1fr}}
 `;
 
-export function renderSigns(session, text, query, result, newCount) {
+export function renderSigns(session, text, query, result, newCount, remTodo) {
   if (!text) {
     return adminShell(session, 'signs', '<div class="panel wide"><h2>Signs</h2><div class="empty" style="box-shadow:none;padding:30px 0"><h3>The list is not ready yet</h3><p>The Sheet has not written the SIGNS tab. Create an empty tab named <b>SIGNS</b> in the Sheet, paste the newest script, run <b>wrsRefreshDashboard</b> once and reload.</p></div></div>', newCount);
   }
@@ -102,7 +102,7 @@ export function renderSigns(session, text, query, result, newCount) {
   const pager = (label, p, on) => on ? '<a class="btn ghost sm" href="/admin/signs' + qs({view: view === 'onsite' ? '' : view, ...keep, p}) + '">' + label + '</a>' : '<span class="btn ghost sm" style="opacity:.4">' + label + '</span>';
   const body = '<div class="panel wide"><div class="sg-h"><div><h2>Signs</h2><div class="sub">Installed signs and open requests, oldest first. Updated with the Sheet every 10 minutes.</div></div>'
     + '<a class="btn dark sm" href="/admin/signs.csv' + qs({view: view === 'onsite' ? '' : view, ...keep}) + '">Export CSV</a></div>'
-    + '<nav class="sg-tabs" aria-label="Signs">' + tab('onsite', 'On site', meta.counts.onsite) + tab('queue', 'In queue', meta.counts.queue) + '<a href="/admin/removals">Removals to check</a></nav>'
+    + '<nav class="sg-tabs" aria-label="Signs">' + tab('onsite', 'On site', meta.counts.onsite) + tab('queue', 'In queue', meta.counts.queue) + '<a href="/admin/removals">Removals to check' + (remTodo == null ? '' : ' <b>' + fmt(remTodo) + '</b>') + '</a></nav>'
     + '<form class="sg-f" method="GET" action="/admin/signs"><input type="hidden" name="view" value="' + view + '">'
     + '<input type="search" name="q" placeholder="Search address, realtor or office" value="' + esc(q) + '" aria-label="Search">'
     + '<div class="sg-r" role="group" aria-label="Age in days"><input type="number" name="min" min="0" max="3650" inputmode="numeric" placeholder="From day" value="' + (min || '') + '" aria-label="From day"><span>to</span><input type="number" name="max" min="0" max="3650" inputmode="numeric" placeholder="To day" value="' + (max || '') + '" aria-label="To day"></div>'

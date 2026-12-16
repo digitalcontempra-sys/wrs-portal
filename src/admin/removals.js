@@ -59,6 +59,16 @@ export function countRemovals(text, reviewed) {
   return {todo, done};
 }
 
+// Number still to check (what the tab shows on every Signs page). null when the list or the table is not available.
+export async function removalsToCheck(env, DB) {
+  try {
+    const text = await loadRemovals(env);
+    if (!text) return null;
+    const reviewed = new Set(((await DB.prepare('SELECT key FROM removal_reviews').bind().all()).results || []).map(r => r.key));
+    return countRemovals(text, reviewed).todo;
+  } catch (e) { return null; }
+}
+
 export function parseRemovalsQuery(url) {
   const sp = url.searchParams;
   return {show: sp.get('show') === 'done' ? 'done' : 'todo', q: (sp.get('q') || '').trim().slice(0, 80), page: Math.max(1, Math.min(1000, parseInt(sp.get('p'), 10) || 1))};
@@ -72,8 +82,9 @@ const REM_CSS = `
 .rm-top form{display:flex;gap:8px;flex:1;min-width:240px}.rm-top input{margin:0;flex:1}
 `;
 
-export function renderRemovals(session, text, counts, query, result, newCount, setupError) {
-  const tabs = '<nav class="sg-tabs" aria-label="Signs"><a href="/admin/signs">On site</a><a href="/admin/signs?view=queue">In queue</a><a href="/admin/removals" class="on" aria-current="page">Removals to check' + (counts ? ' <b>' + fmt(counts.todo) + '</b>' : '') + '</a></nav>';
+export function renderRemovals(session, text, counts, query, result, newCount, setupError, signCounts) {
+  const sc = (n) => (n == null ? '' : ' <b>' + fmt(n) + '</b>');
+  const tabs = '<nav class="sg-tabs" aria-label="Signs"><a href="/admin/signs">On site' + sc(signCounts && signCounts.onsite) + '</a><a href="/admin/signs?view=queue">In queue' + sc(signCounts && signCounts.queue) + '</a><a href="/admin/removals" class="on" aria-current="page">Removals to check' + (counts ? ' <b>' + fmt(counts.todo) + '</b>' : '') + '</a></nav>';
   const head = '<div class="sg-h"><div><h2>Removals to check</h2><div class="sub">Removals that did not close any sign on site: the address or the realtor name is written differently from the install. Fix it in the Sheet, or press Reviewed once it is checked and correct. Updated with the Sheet every 10 minutes.</div></div></div>';
   if (setupError || !text) {
     return adminShell(session, 'signs', '<div class="panel wide">' + head + tabs + '<div class="empty" style="box-shadow:none;padding:30px 0"><h3>' + (setupError ? 'One setup step is missing' : 'The list is not ready yet') + '</h3><p>'

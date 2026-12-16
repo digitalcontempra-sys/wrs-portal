@@ -1129,7 +1129,7 @@ var SIGNS_CSS = `
 .dot{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:7px;vertical-align:baseline}
 @media(max-width:700px){.sg-f{grid-template-columns:1fr 1fr}}
 `;
-function renderSigns(session, text, query, result, newCount) {
+function renderSigns(session, text, query, result, newCount, remTodo) {
   if (!text) {
     return adminShell(session, "signs", '<div class="panel wide"><h2>Signs</h2><div class="empty" style="box-shadow:none;padding:30px 0"><h3>The list is not ready yet</h3><p>The Sheet has not written the SIGNS tab. Create an empty tab named <b>SIGNS</b> in the Sheet, paste the newest script, run <b>wrsRefreshDashboard</b> once and reload.</p></div></div>', newCount);
   }
@@ -1140,7 +1140,7 @@ function renderSigns(session, text, query, result, newCount) {
   const rows = result.items.map((i) => "<tr><td>" + esc(i.address || "-") + '</td><td><a href="/admin/users?q=' + encodeURIComponent(i.agent) + '">' + esc(i.agent || "-") + "</a></td><td>" + esc(i.office) + '</td><td><i class="dot" style="background:' + svcColor(i.service) + '"></i>' + esc(i.service) + "</td><td>" + esc(i.date) + "</td><td>" + (i.days === null ? '<span class="muted">no date</span>' : '<span class="chip' + (i.days > 365 ? " off" : i.days > 90 ? " warn" : "") + '">' + fmt(i.days) + " d</span>") + "</td></tr>").join("") || '<tr><td colspan="6" class="muted">No signs match these filters.</td></tr>';
   const sel = (name, opts, cur) => '<select name="' + name + '" aria-label="' + name + '">' + opts.map(([v, l]) => '<option value="' + esc(v) + '"' + (String(v) === String(cur) ? " selected" : "") + ">" + esc(l) + "</option>").join("") + "</select>";
   const pager = (label, p, on) => on ? '<a class="btn ghost sm" href="/admin/signs' + qs({ view: view === "onsite" ? "" : view, ...keep, p }) + '">' + label + "</a>" : '<span class="btn ghost sm" style="opacity:.4">' + label + "</span>";
-  const body = '<div class="panel wide"><div class="sg-h"><div><h2>Signs</h2><div class="sub">Installed signs and open requests, oldest first. Updated with the Sheet every 10 minutes.</div></div><a class="btn dark sm" href="/admin/signs.csv' + qs({ view: view === "onsite" ? "" : view, ...keep }) + '">Export CSV</a></div><nav class="sg-tabs" aria-label="Signs">' + tab("onsite", "On site", meta.counts.onsite) + tab("queue", "In queue", meta.counts.queue) + '<a href="/admin/removals">Removals to check</a></nav><form class="sg-f" method="GET" action="/admin/signs"><input type="hidden" name="view" value="' + view + '"><input type="search" name="q" placeholder="Search address, realtor or office" value="' + esc(q) + '" aria-label="Search"><div class="sg-r" role="group" aria-label="Age in days"><input type="number" name="min" min="0" max="3650" inputmode="numeric" placeholder="From day" value="' + (min || "") + '" aria-label="From day"><span>to</span><input type="number" name="max" min="0" max="3650" inputmode="numeric" placeholder="To day" value="' + (max || "") + '" aria-label="To day"></div>' + sel("service", [["", "All services"]].concat(meta.services.map((s) => [s, s])), service) + '<button class="btn dark" type="submit">Apply</button></form><div class="tblwrap"><table class="tbl"><thead><tr><th>Address</th><th>Realtor</th><th>Office</th><th>Service</th><th>Requested</th><th>Age</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="sg-p"><span class="muted">' + (result.total ? fmt(from) + " to " + fmt(to) + " of " + fmt(result.total) : "0 results") + '</span><div class="acts">' + pager("Previous", page - 1, page > 1) + pager("Next", page + 1, page < pages) + "</div></div></div><style>" + SIGNS_CSS + "</style>";
+  const body = '<div class="panel wide"><div class="sg-h"><div><h2>Signs</h2><div class="sub">Installed signs and open requests, oldest first. Updated with the Sheet every 10 minutes.</div></div><a class="btn dark sm" href="/admin/signs.csv' + qs({ view: view === "onsite" ? "" : view, ...keep }) + '">Export CSV</a></div><nav class="sg-tabs" aria-label="Signs">' + tab("onsite", "On site", meta.counts.onsite) + tab("queue", "In queue", meta.counts.queue) + '<a href="/admin/removals">Removals to check' + (remTodo == null ? "" : " <b>" + fmt(remTodo) + "</b>") + '</a></nav><form class="sg-f" method="GET" action="/admin/signs"><input type="hidden" name="view" value="' + view + '"><input type="search" name="q" placeholder="Search address, realtor or office" value="' + esc(q) + '" aria-label="Search"><div class="sg-r" role="group" aria-label="Age in days"><input type="number" name="min" min="0" max="3650" inputmode="numeric" placeholder="From day" value="' + (min || "") + '" aria-label="From day"><span>to</span><input type="number" name="max" min="0" max="3650" inputmode="numeric" placeholder="To day" value="' + (max || "") + '" aria-label="To day"></div>' + sel("service", [["", "All services"]].concat(meta.services.map((s) => [s, s])), service) + '<button class="btn dark" type="submit">Apply</button></form><div class="tblwrap"><table class="tbl"><thead><tr><th>Address</th><th>Realtor</th><th>Office</th><th>Service</th><th>Requested</th><th>Age</th></tr></thead><tbody>' + rows + '</tbody></table></div><div class="sg-p"><span class="muted">' + (result.total ? fmt(from) + " to " + fmt(to) + " of " + fmt(result.total) : "0 results") + '</span><div class="acts">' + pager("Previous", page - 1, page > 1) + pager("Next", page + 1, page < pages) + "</div></div></div><style>" + SIGNS_CSS + "</style>";
   return adminShell(session, "signs", body, newCount);
 }
 
@@ -1207,6 +1207,16 @@ function countRemovals(text, reviewed) {
   }
   return { todo, done };
 }
+async function removalsToCheck(env, DB) {
+  try {
+    const text = await loadRemovals(env);
+    if (!text) return null;
+    const reviewed = new Set(((await DB.prepare("SELECT key FROM removal_reviews").bind().all()).results || []).map((r) => r.key));
+    return countRemovals(text, reviewed).todo;
+  } catch (e) {
+    return null;
+  }
+}
 function parseRemovalsQuery(url) {
   const sp = url.searchParams;
   return { show: sp.get("show") === "done" ? "done" : "todo", q: (sp.get("q") || "").trim().slice(0, 80), page: Math.max(1, Math.min(1e3, parseInt(sp.get("p"), 10) || 1)) };
@@ -1221,8 +1231,9 @@ var REM_CSS = `
 .rm-top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 16px}
 .rm-top form{display:flex;gap:8px;flex:1;min-width:240px}.rm-top input{margin:0;flex:1}
 `;
-function renderRemovals(session, text, counts, query, result, newCount, setupError) {
-  const tabs = '<nav class="sg-tabs" aria-label="Signs"><a href="/admin/signs">On site</a><a href="/admin/signs?view=queue">In queue</a><a href="/admin/removals" class="on" aria-current="page">Removals to check' + (counts ? " <b>" + fmt(counts.todo) + "</b>" : "") + "</a></nav>";
+function renderRemovals(session, text, counts, query, result, newCount, setupError, signCounts) {
+  const sc = (n) => n == null ? "" : " <b>" + fmt(n) + "</b>";
+  const tabs = '<nav class="sg-tabs" aria-label="Signs"><a href="/admin/signs">On site' + sc(signCounts && signCounts.onsite) + '</a><a href="/admin/signs?view=queue">In queue' + sc(signCounts && signCounts.queue) + '</a><a href="/admin/removals" class="on" aria-current="page">Removals to check' + (counts ? " <b>" + fmt(counts.todo) + "</b>" : "") + "</a></nav>";
   const head = '<div class="sg-h"><div><h2>Removals to check</h2><div class="sub">Removals that did not close any sign on site: the address or the realtor name is written differently from the install. Fix it in the Sheet, or press Reviewed once it is checked and correct. Updated with the Sheet every 10 minutes.</div></div></div>';
   if (setupError || !text) {
     return adminShell(session, "signs", '<div class="panel wide">' + head + tabs + '<div class="empty" style="box-shadow:none;padding:30px 0"><h3>' + (setupError ? "One setup step is missing" : "The list is not ready yet") + "</h3><p>" + (setupError ? "Run the file <b>db/2026-12-16-removal-reviews.sql</b> once in the Cloudflare D1 console (it creates the table that remembers what was reviewed)." : "The Sheet has not written the REMOVALS tab. Create an empty tab named <b>REMOVALS</b>, paste the new Code.gs in Apps Script and run wrsRefreshDashboard once.") + "</p></div></div><style>" + SIGNS_CSS + "</style>", newCount);
@@ -1363,10 +1374,15 @@ async function adminRoutes(request, env, ctx, url, sess, DB) {
       const all = querySigns(text, { ...query, perPage: 0 });
       return new Response(signsCsv(all.items), { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="signs-' + query.view + '.csv"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
     }
-    return html(renderSigns(session, text, query, text ? querySigns(text, query) : { total: 0, items: [] }, await newCount()));
+    return html(renderSigns(session, text, query, text ? querySigns(text, query) : { total: 0, items: [] }, await newCount(), await removalsToCheck(env, DB)));
   }
   if (path2 === "/admin/removals" && !post) {
-    const text = await loadRemovals(env);
+    const [text, signsText] = await Promise.all([loadRemovals(env), loadSigns(env)]);
+    let signCounts = null;
+    try {
+      signCounts = JSON.parse(signsText.slice(0, signsText.indexOf("\n"))).counts;
+    } catch (e) {
+    }
     let reviewed = /* @__PURE__ */ new Set(), setup = false;
     try {
       reviewed = new Set(((await DB.prepare("SELECT key FROM removal_reviews").bind().all()).results || []).map((r) => r.key));
@@ -1374,7 +1390,7 @@ async function adminRoutes(request, env, ctx, url, sess, DB) {
       setup = true;
     }
     const query = parseRemovalsQuery(url);
-    return html(renderRemovals(session, text, text ? countRemovals(text, reviewed) : null, query, text && !setup ? queryRemovals(text, reviewed, query) : { total: 0, items: [] }, await newCount(), setup));
+    return html(renderRemovals(session, text, text ? countRemovals(text, reviewed) : null, query, text && !setup ? queryRemovals(text, reviewed, query) : { total: 0, items: [] }, await newCount(), setup, signCounts));
   }
   if ((path2 === "/admin/removals/review" || path2 === "/admin/removals/undo") && post) {
     const f = await request.formData(), key = String(f.get("key") || "");

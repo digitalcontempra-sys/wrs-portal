@@ -103,8 +103,8 @@ export function rowKey(parts) {
 // realtor, same place, installed on or before the Remove. These are the ones whose address or realtor name was typed differently.
 // Returns [{i, key, note}] (i = row index), newest Remove first. note says what is closest, so a person can fix or dismiss it.
 // status (optional) = the status of every row, so that a sign still on site is preferred as the closest match.
-// onlyOnSite (with status) keeps only the Removes whose closest sign is still on site: those are the ones that leave a sign
-// showing as On site that is probably gone. A Remove with nothing similar in the Sheet changes no count, so it is left out.
+// onlyOnSite (with status) keeps only the Removes that have a sign on the same street and number still on site: those are the ones
+// that leave a sign showing as On site that is probably gone. A Remove with nothing similar in the Sheet changes no count, so it is left out.
 export function orphanRemovals(rows, status, onlyOnSite) {
   const idx = new Map();
   for (let i = 0; i < rows.length; i++) {
@@ -125,7 +125,7 @@ export function orphanRemovals(rows, status, onlyOnSite) {
     const pool = near.length ? near : list;
     if (status) pool.sort((a, b) => +(status[b.i] === 'onsite') - +(status[a.i] === 'onsite'));
     const c = pool[0];
-    if (onlyOnSite && !(c && status && status[c.i] === 'onsite')) continue;
+    if (onlyOnSite && !(near.length && c && status && status[c.i] === 'onsite')) continue;   // same number with a different street is a coincidence, not a typo
     let note = 'No sign found at this address';
     if (c) {
       const cr = rows[c.i], what = [cr.address, cr.service, cr.date, cr.agent].filter(Boolean).join(' · ');
